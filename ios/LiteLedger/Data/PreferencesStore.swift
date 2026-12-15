@@ -1,0 +1,136 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class PreferencesStore {
+    private enum Keys {
+        static let recurringAutoPost = "pref_recurring_auto_post"
+        static let privacyBlur = "pref_privacy_blur"
+        static let lastExpenseCategory = "pref_last_expense_category"
+        static let lastIncomeCategory = "pref_last_income_category"
+        static let customCategories = "pref_custom_categories_json"
+        static let paymentMethods = "pref_payment_methods_json"
+        static let quickTemplates = "pref_quick_templates_json"
+        static let expenseCategoryOrder = "pref_expense_category_order_json"
+        static let incomeCategoryOrder = "pref_income_category_order_json"
+    }
+
+    private let defaults: UserDefaults
+
+    var recurringAutoPost: Bool {
+        didSet { defaults.set(recurringAutoPost, forKey: Keys.recurringAutoPost) }
+    }
+
+    var privacyBlurEnabled: Bool {
+        didSet { defaults.set(privacyBlurEnabled, forKey: Keys.privacyBlur) }
+    }
+
+    var lastExpenseCategoryId: String {
+        didSet { defaults.set(lastExpenseCategoryId, forKey: Keys.lastExpenseCategory) }
+    }
+
+    var lastIncomeCategoryId: String {
+        didSet { defaults.set(lastIncomeCategoryId, forKey: Keys.lastIncomeCategory) }
+    }
+
+    var customCategories: [CustomCategoryDef] {
+        didSet { Self.encode(customCategories, forKey: Keys.customCategories, in: defaults) }
+    }
+
+    var paymentMethods: [String] {
+        didSet { Self.encode(paymentMethods, forKey: Keys.paymentMethods, in: defaults) }
+    }
+
+    var quickTemplates: [QuickTemplateDef] {
+        didSet { Self.encode(quickTemplates, forKey: Keys.quickTemplates, in: defaults) }
+    }
+
+    var expenseCategoryOrder: [String] {
+        didSet { Self.encode(expenseCategoryOrder, forKey: Keys.expenseCategoryOrder, in: defaults) }
+    }
+
+    var incomeCategoryOrder: [String] {
+        didSet { Self.encode(incomeCategoryOrder, forKey: Keys.incomeCategoryOrder, in: defaults) }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
+        self.privacyBlurEnabled = defaults.bool(forKey: Keys.privacyBlur)
+
+        let rawExpense = defaults.string(forKey: Keys.lastExpenseCategory) ?? "food_takeout"
+        self.lastExpenseCategoryId = rawExpense == "food" ? "food_takeout" : rawExpense
+        self.lastIncomeCategoryId = defaults.string(forKey: Keys.lastIncomeCategory) ?? "salary"
+
+        self.customCategories = Self.decode([CustomCategoryDef].self, forKey: Keys.customCategories, in: defaults) ?? []
+        let decodedPay = Self.decode([String].self, forKey: Keys.paymentMethods, in: defaults)
+        self.paymentMethods = (decodedPay?.isEmpty == false ? decodedPay! : PaymentMethodDefaults.all)
+        self.quickTemplates = Self.decode([QuickTemplateDef].self, forKey: Keys.quickTemplates, in: defaults) ?? QuickTemplateDef.defaults
+        self.expenseCategoryOrder = Self.decode([String].self, forKey: Keys.expenseCategoryOrder, in: defaults) ?? []
+        self.incomeCategoryOrder = Self.decode([String].self, forKey: Keys.incomeCategoryOrder, in: defaults) ?? []
+    }
+
+    func addOrUpdateCustomCategory(_ def: CustomCategoryDef) {
+        var list = customCategories.filter { $0.id != def.id }
+        list.append(def)
+        customCategories = list
+    }
+
+    func deleteCustomCategory(id: String) {
+        customCategories = customCategories.filter { $0.id != id }
+    }
+
+    func mergeCustomCategories(_ incoming: [CustomCategoryDef]) {
+        guard !incoming.isEmpty else { return }
+        let existingIds = Set(customCategories.map(\.id))
+        let newItems = incoming.filter { !existingIds.contains($0.id) }
+        if !newItems.isEmpty {
+            customCategories += newItems
+        }
+    }
+
+    func savePaymentMethods(_ methods: [String]) {
+        let cleaned = Array(NSOrderedSet(array: methods.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })) as? [String] ?? []
+        guard !cleaned.isEmpty else { return }
+        paymentMethods = cleaned
+    }
+
+    func mergePaymentMethods(_ incoming: [String]) {
+        let cleaned = incoming.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        var merged = paymentMethods
+        for item in cleaned where !merged.contains(item) {
+            merged.append(item)
+        }
+        paymentMethods = merged
+    }
+
+    func mergeQuickTemplates(_ incoming: [QuickTemplateDef]) {
+        guard !incoming.isEmpty else { return }
+        let existingIds = Set(quickTemplates.map(\.id))
+        let newItems = incoming.filter { !existingIds.contains($0.id) }
+        if !newItems.isEmpty {
+            quickTemplates += newItems
+        }
+    }
+
+    func setCategoryOrder(_ ids: [String], for type: TransactionType) {
+        if type == .income {
+            incomeCategoryOrder = ids
+        } else {
+            expenseCategoryOrder = ids
+        }
+    }
+
+    private static func encode<T: Encodable>(_ value: T, forKey key: String, in defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, forKey key: String, in defaults: UserDefaults) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}

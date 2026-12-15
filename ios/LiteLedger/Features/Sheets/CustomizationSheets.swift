@@ -1,0 +1,414 @@
+import SwiftUI
+
+// MARK: - 自定义分类管理
+
+struct CustomCategoryManagementSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let preferences: PreferencesStore
+
+    @State private var name = ""
+    @State private var txType: TransactionType = .expense
+    @State private var selectedIconKey = "category"
+    @State private var customEmoji = ""
+    @State private var selectedColorHex: Int64 = CategoryColorCatalog.hexOptions.first ?? 0xFF006D5B
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("新建自定义分类") {
+                    TextField("分类名称（如：宠物、咖啡）", text: $name)
+
+                    Picker("类型", selection: $txType) {
+                        Text("支出").tag(TransactionType.expense)
+                        Text("收入").tag(TransactionType.income)
+                    }
+                    .pickerStyle(.segmented)
+
+                    TextField("自定义 Emoji（留空则用下方图标）", text: $customEmoji)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(CategoryIconCatalog.quickEmojis, id: \.self) { emoji in
+                                Button {
+                                    customEmoji = emoji
+                                } label: {
+                                    Text(emoji)
+                                        .font(.title3)
+                                        .padding(6)
+                                        .background(customEmoji == emoji ? Color.accentColor.opacity(0.2) : Color.clear, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(CategoryIconCatalog.options) { opt in
+                                let isSel = customEmoji.isEmpty && selectedIconKey == opt.key
+                                Button {
+                                    customEmoji = ""
+                                    selectedIconKey = opt.key
+                                } label: {
+                                    Image(systemName: opt.sfSymbol)
+                                        .frame(width: 34, height: 34)
+                                        .background(isSel ? Color(argbHexSigned: selectedColorHex).opacity(0.2) : Color(.secondarySystemGroupedBackground), in: Circle())
+                                        .foregroundStyle(isSel ? Color(argbHexSigned: selectedColorHex) : .secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(CategoryColorCatalog.hexOptions, id: \.self) { hex in
+                                Button {
+                                    selectedColorHex = hex
+                                } label: {
+                                    Circle()
+                                        .fill(Color(argbHexSigned: hex))
+                                        .frame(width: 26, height: 26)
+                                        .overlay {
+                                            if selectedColorHex == hex {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    Button("添加分类") {
+                        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanName.isEmpty else { return }
+                        let iconKey = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? selectedIconKey
+                            : CategoryIconCatalog.encodeCustomSymbolKey(customEmoji)
+                        let def = CustomCategoryDef(
+                            id: "custom_\(UUID().uuidString.prefix(8))",
+                            name: cleanName,
+                            type: txType.rawValue,
+                            iconKey: iconKey,
+                            colorHex: selectedColorHex
+                        )
+                        preferences.addOrUpdateCustomCategory(def)
+                        name = ""
+                        customEmoji = ""
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                Section("已添加的自定义分类") {
+                    if preferences.customCategories.isEmpty {
+                        Text("暂无自定义分类")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(preferences.customCategories) { def in
+                            let cat = def.toLedgerCategory()
+                            HStack(spacing: 10) {
+                                CategoryIconBadge(category: cat, size: 34)
+                                Text(cat.name)
+                                Spacer()
+                                Text(cat.type == .income ? "收入" : "支出")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .onDelete { offsets in
+                            let items = offsets.map { preferences.customCategories[$0] }
+                            for item in items {
+                                preferences.deleteCustomCategory(id: item.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("自定义分类")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 支付方式管理
+
+struct PaymentMethodManagementSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let preferences: PreferencesStore
+    @State private var newMethod = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("新增支付方式") {
+                    HStack {
+                        TextField("例如：招行信用卡、花呗", text: $newMethod)
+                        Button("添加") {
+                            let clean = newMethod.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty else { return }
+                            preferences.savePaymentMethods(preferences.paymentMethods + [clean])
+                            newMethod = ""
+                        }
+                        .disabled(newMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+
+                Section("当前支付方式（左滑删除，拖动排序）") {
+                    ForEach(preferences.paymentMethods, id: \.self) { method in
+                        Text(method)
+                    }
+                    .onDelete { offsets in
+                        var updated = preferences.paymentMethods
+                        updated.remove(atOffsets: offsets)
+                        if !updated.isEmpty {
+                            preferences.savePaymentMethods(updated)
+                        }
+                    }
+                    .onMove { from, to in
+                        var updated = preferences.paymentMethods
+                        updated.move(fromOffsets: from, toOffset: to)
+                        preferences.savePaymentMethods(updated)
+                    }
+                }
+            }
+            .navigationTitle("支付方式")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    EditButton()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 高频模板快记 Sheet
+
+struct QuickTemplatesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let ledgerStore: LedgerStore
+    let preferences: PreferencesStore
+
+    @State private var title = ""
+    @State private var amountText = ""
+    @State private var categoryId = "food_takeout"
+    @State private var paymentMethod = "零钱"
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("轻点模板一键记账") {
+                    ForEach(preferences.quickTemplates) { tpl in
+                        Button {
+                            do {
+                                try ledgerStore.saveManualTransaction(
+                                    type: .expense,
+                                    amountCents: tpl.defaultAmountCents,
+                                    categoryId: tpl.categoryId,
+                                    paymentMethod: tpl.defaultPaymentMethod,
+                                    merchantNote: tpl.title,
+                                    timestamp: Date(),
+                                    source: .template
+                                )
+                                ledgerStore.showToast("已通过模板记账：\(tpl.title) \(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents))")
+                                dismiss()
+                            } catch {
+                                ledgerStore.showToast(error.localizedDescription)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                CategoryIconBadge(
+                                    category: CategoryCatalog.byId(tpl.categoryId, custom: preferences.customCategories),
+                                    size: 36
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tpl.title)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text(tpl.defaultPaymentMethod)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents))
+                                    .font(.system(.body, design: .rounded).weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .onDelete { offsets in
+                        var updated = preferences.quickTemplates
+                        updated.remove(atOffsets: offsets)
+                        preferences.quickTemplates = updated
+                    }
+                }
+
+                Section("新增常用模板") {
+                    TextField("模板名称（如：早餐）", text: $title)
+                    TextField("默认金额（元）", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    Picker("分类", selection: $categoryId) {
+                        ForEach(CategoryCatalog.expenseCategories(custom: preferences.customCategories)) { cat in
+                            Text(cat.name).tag(cat.id)
+                        }
+                    }
+                    Picker("支付方式", selection: $paymentMethod) {
+                        ForEach(preferences.paymentMethods, id: \.self) { m in
+                            Text(m).tag(m)
+                        }
+                    }
+                    Button("添加模板") {
+                        guard let cents = Formatters.parseYuanToCents(amountText) else { return }
+                        let cat = CategoryCatalog.byId(categoryId, custom: preferences.customCategories)
+                        let item = QuickTemplateDef(
+                            id: "tpl_\(UUID().uuidString.prefix(8))",
+                            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                            defaultAmountCents: cents,
+                            categoryId: categoryId,
+                            defaultPaymentMethod: paymentMethod,
+                            iconKey: cat.iconKey,
+                            colorHex: cat.colorHex
+                        )
+                        preferences.quickTemplates.append(item)
+                        title = ""
+                        amountText = ""
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Formatters.parseYuanToCents(amountText) == nil)
+                }
+            }
+            .navigationTitle("高频模板快记")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 周期固定账单管理 Sheet
+
+struct RecurringBillsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let ledgerStore: LedgerStore
+    let preferences: PreferencesStore
+
+    @State private var title = ""
+    @State private var amountText = ""
+    @State private var categoryId = "housing"
+    @State private var paymentMethod = "储蓄卡"
+    @State private var dayOfMonth = 5
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("周期规则列表") {
+                    if ledgerStore.recurringRules.isEmpty {
+                        Text("暂无周期固定账单（如房租、宽带、会员等）")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        let currentMonth = Formatters.formatMonthKey(date: Date())
+                        ForEach(ledgerStore.recurringRules) { rule in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(rule.title)
+                                        .font(.headline)
+                                    Spacer()
+                                    Text(Formatters.formatCompactYuan(cents: rule.amountCents))
+                                        .font(.system(.body, design: .rounded).weight(.semibold))
+                                        .monospacedDigit()
+                                }
+                                HStack {
+                                    Text("每月 \(rule.dayOfMonth) 日 · \(CategoryCatalog.byId(rule.categoryId, custom: preferences.customCategories).name)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    if rule.lastPostedMonth == currentMonth {
+                                        Text("本月已入账")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.green)
+                                    } else {
+                                        Button("立即入账") {
+                                            do {
+                                                try ledgerStore.postRecurringRule(uid: rule.uid)
+                                                ledgerStore.showToast("已入账：\(rule.title)")
+                                            } catch {
+                                                ledgerStore.showToast(error.localizedDescription)
+                                            }
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .buttonStyle(.bordered)
+                                    }
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    ledgerStore.deleteRecurringRule(uid: rule.uid)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("新增周期账单") {
+                    TextField("名称（如：月租房租）", text: $title)
+                    TextField("金额（元）", text: $amountText)
+                        .keyboardType(.decimalPad)
+                    Picker("分类", selection: $categoryId) {
+                        ForEach(CategoryCatalog.expenseCategories(custom: preferences.customCategories)) { cat in
+                            Text(cat.name).tag(cat.id)
+                        }
+                    }
+                    Picker("支付方式", selection: $paymentMethod) {
+                        ForEach(preferences.paymentMethods, id: \.self) { m in
+                            Text(m).tag(m)
+                        }
+                    }
+                    Stepper("每月 \(dayOfMonth) 日入账", value: $dayOfMonth, in: 1...28)
+
+                    Button("保存周期规则") {
+                        guard let cents = Formatters.parseYuanToCents(amountText) else { return }
+                        do {
+                            try ledgerStore.upsertRecurringRule(
+                                title: title,
+                                amountCents: cents,
+                                categoryId: categoryId,
+                                paymentMethod: paymentMethod,
+                                dayOfMonth: dayOfMonth
+                            )
+                            title = ""
+                            amountText = ""
+                            ledgerStore.showToast("已新增周期账单")
+                        } catch {
+                            ledgerStore.showToast(error.localizedDescription)
+                        }
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Formatters.parseYuanToCents(amountText) == nil)
+                }
+            }
+            .navigationTitle("周期账单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}

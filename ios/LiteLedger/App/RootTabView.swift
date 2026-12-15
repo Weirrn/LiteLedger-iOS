@@ -1,0 +1,266 @@
+import SwiftUI
+
+enum AppTab: Hashable {
+    case ledger
+    case budget
+    case analytics
+    case settings
+}
+
+enum ActiveSheet: Identifiable {
+    case record(RecordEntryMode)
+    case detail(TransactionSnapshot, initialEdit: Bool, initialRefund: Bool)
+    case templates
+    case recurring
+    case customCategories
+    case paymentMethods
+    case scanReceipt
+    case aiSettings
+
+    var id: String {
+        switch self {
+        case .record(let mode): return "record_\(mode.rawValue)"
+        case .detail(let tx, let edit, let refund): return "detail_\(tx.uid)_\(edit)_\(refund)"
+        case .templates: return "templates"
+        case .recurring: return "recurring"
+        case .customCategories: return "custom_categories"
+        case .paymentMethods: return "payment_methods"
+        case .scanReceipt: return "scan_receipt"
+        case .aiSettings: return "ai_settings"
+        }
+    }
+}
+
+struct RootTabView: View {
+    let ledgerStore: LedgerStore
+    let preferencesStore: PreferencesStore
+    let themeStore: ThemeStore
+    let aiConfigStore: AiConfigStore
+
+    @State private var selectedTab: AppTab = .ledger
+    @State private var budgetSubTab: BudgetSubTab = .budget
+    @State private var selectedYear: Int = Calendar.current.component(.year, from: Date())
+    @State private var selectedMonth: Int = Calendar.current.component(.month, from: Date())
+    @State private var activeSheet: ActiveSheet?
+    private let router = AppNavigationRouter.shared
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $selectedTab) {
+                NavigationStack {
+                    LedgerScreen(
+                        ledgerStore: ledgerStore,
+                        preferences: preferencesStore,
+                        selectedYear: $selectedYear,
+                        selectedMonth: $selectedMonth,
+                        onOpenQuickRecord: { activeSheet = .record(.manual) },
+                        onOpenScanReceipt: { activeSheet = .scanReceipt },
+                        onOpenTemplates: { activeSheet = .templates },
+                        onOpenLoanRecord: { activeSheet = .record(.loan) },
+                        onOpenRecurring: { activeSheet = .recurring },
+                        onOpenBudgetTab: {
+                            budgetSubTab = .budget
+                            selectedTab = .budget
+                        },
+                        onSelectTransaction: { tx, edit in
+                            activeSheet = .detail(tx, initialEdit: edit, initialRefund: false)
+                        },
+                        onRequestRefund: { tx in
+                            activeSheet = .detail(tx, initialEdit: false, initialRefund: true)
+                        }
+                    )
+                }
+                .tabItem { Label("明细", systemImage: "list.bullet.rectangle.portrait") }
+                .tag(AppTab.ledger)
+
+                NavigationStack {
+                    BudgetAndLoansScreen(
+                        ledgerStore: ledgerStore,
+                        preferences: preferencesStore,
+                        subTab: $budgetSubTab,
+                        selectedYear: $selectedYear,
+                        selectedMonth: $selectedMonth,
+                        onOpenNewLoan: { activeSheet = .record(.loan) },
+                        onOpenQuickRecord: { activeSheet = .record(.manual) }
+                    )
+                }
+                .tabItem { Label("预算", systemImage: "wallet.bifold") }
+                .tag(AppTab.budget)
+
+                NavigationStack {
+                    AnalyticsScreen(
+                        ledgerStore: ledgerStore,
+                        preferences: preferencesStore,
+                        onSelectTransaction: { tx in
+                            activeSheet = .detail(tx, initialEdit: false, initialRefund: false)
+                        }
+                    )
+                }
+                .tabItem { Label("统计", systemImage: "chart.bar.xaxis") }
+                .tag(AppTab.analytics)
+
+                NavigationStack {
+                    SettingsScreen(
+                        ledgerStore: ledgerStore,
+                        preferences: preferencesStore,
+                        themeStore: themeStore,
+                        onOpenAiSettings: { activeSheet = .aiSettings },
+                        onOpenCustomCategories: { activeSheet = .customCategories },
+                        onOpenPaymentMethods: { activeSheet = .paymentMethods },
+                        onOpenQuickTemplates: { activeSheet = .templates },
+                        onOpenRecurring: { activeSheet = .recurring }
+                    )
+                }
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(AppTab.settings)
+            }
+
+            if let toast = ledgerStore.toastMessage {
+                UndoToastOverlay(
+                    toast: toast,
+                    onUndo: { snap in
+                        ledgerStore.restoreDeletedTransaction(snap)
+                    },
+                    onDismiss: {
+                        withAnimation(.snappy) {
+                            ledgerStore.toastMessage = nil
+                        }
+                    }
+                )
+                .padding(.bottom, 54)
+                .task(id: toast.id) {
+                    try? await Task.sleep(for: .seconds(toast.undoSnapshot != nil ? 4.5 : 2.5))
+                    if ledgerStore.toastMessage?.id == toast.id {
+                        withAnimation(.snappy) {
+                            ledgerStore.toastMessage = nil
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $activeSheet) { sheet in
+            sheetView(for: sheet)
+        }
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
+        .onChange(of: router.pendingRoute) { _, newRoute in
+            guard let route = newRoute else { return }
+            _ = router.consume()
+            applyRoute(route)
+        }
+        .onAppear {
+            if let route = router.consume() {
+                applyRoute(route)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sheetView(for sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .record(let mode):
+            RecordEntrySheet(
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                initialMode: mode,
+                defaultDate: defaultDateForSelectedMonth()
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
+        case .detail(let tx, let edit, let refund):
+            TransactionDetailSheet(
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                transaction: tx,
+                initialEditing: edit,
+                initialRefundMode: refund
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+
+        case .templates:
+            QuickTemplatesSheet(ledgerStore: ledgerStore, preferences: preferencesStore)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+
+        case .recurring:
+            RecurringBillsSheet(ledgerStore: ledgerStore, preferences: preferencesStore)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+
+        case .customCategories:
+            CustomCategoryManagementSheet(preferences: preferencesStore)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+
+        case .paymentMethods:
+            PaymentMethodManagementSheet(preferences: preferencesStore)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+
+        case .scanReceipt:
+            ReceiptScanSheet(
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                aiConfigStore: aiConfigStore,
+                onOpenAiSettings: {
+                    activeSheet = .aiSettings
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
+        case .aiSettings:
+            AiSettingsSheet(aiConfigStore: aiConfigStore)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func defaultDateForSelectedMonth() -> Date {
+        let now = Date()
+        let cal = Calendar.current
+        let nowComps = cal.dateComponents([.year, .month, .hour, .minute], from: now)
+        if nowComps.year == selectedYear && nowComps.month == selectedMonth {
+            return now
+        }
+        return cal.date(from: DateComponents(
+            year: selectedYear,
+            month: selectedMonth,
+            day: 1,
+            hour: nowComps.hour ?? 12,
+            minute: nowComps.minute ?? 0
+        )) ?? now
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "liteledger" else { return }
+        switch url.host?.lowercased() {
+        case "record": applyRoute(.quickRecord)
+        case "scan": applyRoute(.quickScan)
+        case "budget": applyRoute(.budget)
+        case "loans": applyRoute(.loans)
+        case "templates": applyRoute(.templates)
+        default: break
+        }
+    }
+
+    private func applyRoute(_ route: AppNavigationRouter.PendingRoute) {
+        switch route {
+        case .quickRecord:
+            activeSheet = .record(.manual)
+        case .quickScan:
+            activeSheet = .scanReceipt
+        case .budget:
+            budgetSubTab = .budget
+            selectedTab = .budget
+        case .loans:
+            budgetSubTab = .loans
+            selectedTab = .budget
+        case .templates:
+            activeSheet = .templates
+        }
+    }
+}

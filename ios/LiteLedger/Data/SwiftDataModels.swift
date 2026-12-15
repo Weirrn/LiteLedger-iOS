@@ -1,0 +1,229 @@
+import Foundation
+import SwiftData
+
+@Model
+final class TransactionRecord {
+    @Attribute(.unique) var uid: String
+    var typeRaw: String
+    var cashFlowDirectionRaw: String
+    var amountCents: Int64
+    var categoryId: String
+    var paymentMethod: String
+    var merchantNote: String
+    var counterparty: String
+    var loanUid: String?
+    var parentTransactionUid: String?
+    var timestamp: Date
+    var sourceRaw: String
+    var receiptLocalPath: String?
+    var externalDedupKey: String?
+
+    init(
+        uid: String = UUID().uuidString,
+        type: TransactionType,
+        cashFlowDirection: CashFlowDirection? = nil,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String = "",
+        merchantNote: String = "",
+        counterparty: String = "",
+        loanUid: String? = nil,
+        parentTransactionUid: String? = nil,
+        timestamp: Date = Date(),
+        source: TransactionSource = .manual,
+        receiptLocalPath: String? = nil,
+        externalDedupKey: String? = nil
+    ) {
+        self.uid = uid
+        self.typeRaw = type.rawValue
+        self.cashFlowDirectionRaw = (cashFlowDirection ?? type.cashFlowDirection).rawValue
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.merchantNote = merchantNote
+        self.counterparty = counterparty
+        self.loanUid = loanUid
+        self.parentTransactionUid = parentTransactionUid
+        self.timestamp = timestamp
+        self.sourceRaw = source.rawValue
+        self.receiptLocalPath = receiptLocalPath
+        self.externalDedupKey = externalDedupKey
+    }
+
+    var type: TransactionType {
+        get { TransactionType(rawValue: typeRaw) ?? .expense }
+        set {
+            typeRaw = newValue.rawValue
+            cashFlowDirectionRaw = newValue.cashFlowDirection.rawValue
+        }
+    }
+
+    var cashFlowDirection: CashFlowDirection {
+        get { CashFlowDirection(rawValue: cashFlowDirectionRaw) ?? type.cashFlowDirection }
+        set { cashFlowDirectionRaw = newValue.rawValue }
+    }
+
+    var source: TransactionSource {
+        get { TransactionSource(rawValue: sourceRaw) ?? .manual }
+        set { sourceRaw = newValue.rawValue }
+    }
+
+    func toSnapshot() -> TransactionSnapshot {
+        TransactionSnapshot(
+            uid: uid,
+            type: type,
+            cashFlowDirection: cashFlowDirection,
+            amountCents: amountCents,
+            categoryId: categoryId,
+            paymentMethod: paymentMethod,
+            merchantNote: merchantNote,
+            counterparty: counterparty,
+            loanUid: loanUid,
+            parentTransactionUid: parentTransactionUid,
+            timestamp: timestamp,
+            source: source,
+            receiptLocalPath: receiptLocalPath,
+            externalDedupKey: externalDedupKey
+        )
+    }
+}
+
+@Model
+final class BudgetRecord {
+    @Attribute(.unique) var compositeKey: String
+    var monthKey: String
+    var categoryId: String?
+    var monthlyLimitCents: Int64
+
+    init(monthKey: String, categoryId: String?, monthlyLimitCents: Int64) {
+        self.monthKey = monthKey
+        self.categoryId = categoryId
+        self.monthlyLimitCents = monthlyLimitCents
+        self.compositeKey = BudgetRecord.makeCompositeKey(monthKey: monthKey, categoryId: categoryId)
+    }
+
+    static func makeCompositeKey(monthKey: String, categoryId: String?) -> String {
+        "\(monthKey)::\(categoryId ?? "ALL")"
+    }
+
+    func toSnapshot() -> BudgetSnapshot {
+        BudgetSnapshot(
+            compositeKey: compositeKey,
+            monthKey: monthKey,
+            categoryId: categoryId,
+            monthlyLimitCents: monthlyLimitCents
+        )
+    }
+}
+
+@Model
+final class LoanRecord {
+    @Attribute(.unique) var uid: String
+    var directionRaw: String
+    var counterparty: String
+    var principalCents: Int64
+    var remainingCents: Int64
+    var createdAt: Date
+    var dueAt: Date?
+    var note: String
+    var paymentMethod: String
+    var linkedExpenseUid: String?
+    var statusRaw: String
+
+    init(
+        uid: String = UUID().uuidString,
+        direction: LoanDirection,
+        counterparty: String,
+        principalCents: Int64,
+        remainingCents: Int64? = nil,
+        createdAt: Date = Date(),
+        dueAt: Date? = nil,
+        note: String = "",
+        paymentMethod: String = "",
+        linkedExpenseUid: String? = nil,
+        status: LoanStatus = .open
+    ) {
+        self.uid = uid
+        self.directionRaw = direction.rawValue
+        self.counterparty = counterparty
+        self.principalCents = principalCents
+        self.remainingCents = remainingCents ?? principalCents
+        self.createdAt = createdAt
+        self.dueAt = dueAt
+        self.note = note
+        self.paymentMethod = paymentMethod
+        self.linkedExpenseUid = linkedExpenseUid
+        self.statusRaw = status.rawValue
+    }
+
+    var direction: LoanDirection {
+        get { LoanDirection(rawValue: directionRaw) ?? .lend }
+        set { directionRaw = newValue.rawValue }
+    }
+
+    var status: LoanStatus {
+        get { LoanStatus(rawValue: statusRaw) ?? .open }
+        set { statusRaw = newValue.rawValue }
+    }
+
+    func toSnapshot() -> LoanSnapshot {
+        LoanSnapshot(
+            uid: uid,
+            direction: direction,
+            counterparty: counterparty,
+            principalCents: principalCents,
+            remainingCents: remainingCents,
+            createdAt: createdAt,
+            dueAt: dueAt,
+            note: note,
+            paymentMethod: paymentMethod,
+            linkedExpenseUid: linkedExpenseUid,
+            status: status
+        )
+    }
+}
+
+@Model
+final class RecurringRuleRecord {
+    @Attribute(.unique) var uid: String
+    var title: String
+    var amountCents: Int64
+    var categoryId: String
+    var paymentMethod: String
+    var dayOfMonth: Int
+    var isActive: Bool
+    var lastPostedMonth: String?
+
+    init(
+        uid: String = UUID().uuidString,
+        title: String,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String = "",
+        dayOfMonth: Int = 1,
+        isActive: Bool = true,
+        lastPostedMonth: String? = nil
+    ) {
+        self.uid = uid
+        self.title = title
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.dayOfMonth = min(max(dayOfMonth, 1), 28)
+        self.isActive = isActive
+        self.lastPostedMonth = lastPostedMonth
+    }
+
+    func toSnapshot() -> RecurringRuleSnapshot {
+        RecurringRuleSnapshot(
+            uid: uid,
+            title: title,
+            amountCents: amountCents,
+            categoryId: categoryId,
+            paymentMethod: paymentMethod,
+            dayOfMonth: dayOfMonth,
+            isActive: isActive,
+            lastPostedMonth: lastPostedMonth
+        )
+    }
+}

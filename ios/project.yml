@@ -1,0 +1,107 @@
+name: LiteLedger
+options:
+  bundleIdPrefix: com.liteledger
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_LANGUAGE: zh-Hans
+    LOCALIZATION_PREFERS_STRING_CATALOGS: NO
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  LiteLedger:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LiteLedger
+        excludes:
+          - "**/*.md"
+          - "Resources/Info.plist"
+          - "Resources/*.entitlements"
+    info:
+      path: LiteLedger/Resources/Info.plist
+    entitlements:
+      path: LiteLedger/Resources/LiteLedger.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.liteledger.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liteledger.ios
+        PRODUCT_NAME: LiteLedger
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_CFBundleDisplayName: 轻记
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+    dependencies:
+      - target: LiteLedgerWidget
+        embed: true
+
+  LiteLedgerWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LiteLedgerWidget
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: LiteLedger/Core/Formatting/Formatters.swift
+      - path: LiteLedger/Data/WidgetSnapshotStore.swift
+    info:
+      path: LiteLedgerWidget/Info.plist
+    entitlements:
+      path: LiteLedgerWidget/LiteLedgerWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.liteledger.ios
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liteledger.ios.widget
+        PRODUCT_NAME: LiteLedgerWidget
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+
+  LiteLedgerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LiteLedgerTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liteledger.ios.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LiteLedger.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/LiteLedger"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: LiteLedger
+
+schemes:
+  LiteLedger:
+    build:
+      targets:
+        LiteLedger: all
+        LiteLedgerWidget: all
+        LiteLedgerTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LiteLedgerTests
+    archive:
+      config: Release

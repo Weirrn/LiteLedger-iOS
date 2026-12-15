@@ -1,0 +1,104 @@
+name: iOS Build & Unsigned IPA
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build, Test & Package Unsigned IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Select Latest Xcode
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available iPhone
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run Unit Tests on iOS Simulator
+        working-directory: ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available iPhone -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = []
+          for runtime, items in data.get("devices", {}).items():
+              if "iOS" in runtime:
+                  for d in items:
+                      if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                          devices.append((runtime, d["name"], d["udid"]))
+          devices.sort(reverse=True)
+          print(devices[0][2] if devices else "")
+          ')
+          echo "Using Simulator UDID: $SIM_ID"
+          if [ -n "$SIM_ID" ]; then
+            xcodebuild test \
+              -project LiteLedger.xcodeproj \
+              -scheme LiteLedger \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO \
+              | xcpretty || xcodebuild test \
+              -project LiteLedger.xcodeproj \
+              -scheme LiteLedger \
+              -destination "platform=iOS Simulator,id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild build-for-testing \
+              -project LiteLedger.xcodeproj \
+              -scheme LiteLedger \
+              -destination "generic/platform=iOS Simulator" \
+              CODE_SIGNING_ALLOWED=NO
+          fi
+
+      - name: Build Unsigned Release App (iphoneos)
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project LiteLedger.xcodeproj \
+            -scheme LiteLedger \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package Unsigned IPA (for Sideloadly / AltStore)
+        working-directory: ios
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/LiteLedger.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "LiteLedger.app not found at $APP_PATH"
+            exit 1
+          fi
+          rm -rf build/Payload build/LiteLedger-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry LiteLedger-unsigned.ipa Payload
+          ls -lh LiteLedger-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteLedger-iOS-unsigned-ipa
+          path: ios/build/LiteLedger-unsigned.ipa
+          retention-days: 30
