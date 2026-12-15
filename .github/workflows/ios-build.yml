@@ -28,7 +28,15 @@ jobs:
       - name: Install XcodeGen
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o /tmp/xcodegen.zip \
+              && unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen \
+              && sudo cp /tmp/xcodegen/xcodegen/bin/xcodegen /usr/local/bin/xcodegen \
+              && sudo cp -R /tmp/xcodegen/xcodegen/share/xcodegen /usr/local/share/xcodegen \
+              || brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: Generate Xcode Project
         working-directory: ios
