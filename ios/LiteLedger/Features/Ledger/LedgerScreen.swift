@@ -73,7 +73,8 @@ struct LedgerScreen: View {
             if let maxCents, tx.amountCents > maxCents { return false }
             if !q.isEmpty {
                 let catName = CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories).name.lowercased()
-                let hay = "\(tx.merchantNote) \(tx.counterparty) \(tx.paymentMethod) \(catName)".lowercased()
+                let tagsText = tx.tags.joined(separator: " ")
+                let hay = "\(tx.merchant) \(tx.merchantNote) \(tx.counterparty) \(tx.paymentMethod) \(catName) \(tagsText)".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true

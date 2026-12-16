@@ -209,6 +209,128 @@ struct PaymentMethodManagementSheet: View {
     }
 }
 
+// MARK: - 账单标签管理（设置页与记账/编辑快捷入口共用）
+
+struct TagManagementSheet: View {
+    private enum Field: Hashable { case tagName }
+    @FocusState private var field: Field?
+
+    @Environment(\.dismiss) private var dismiss
+    let preferences: PreferencesStore
+
+    @State private var editingTagId: String?
+    @State private var tagName: String = ""
+    @State private var selectedColorHex: Int64 = CategoryColorCatalog.hexOptions.first ?? 0xFF2563EB
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(editingTagId == nil ? "新建标签" : "编辑标签") {
+                    TextField("标签名称（如：可报销、出差、聚餐）", text: $tagName)
+                        .focused($field, equals: .tagName)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(CategoryColorCatalog.hexOptions, id: \.self) { hex in
+                                Button {
+                                    field = nil
+                                    selectedColorHex = hex
+                                } label: {
+                                    Circle()
+                                        .fill(Color(argbHexSigned: hex))
+                                        .frame(width: 26, height: 26)
+                                        .overlay {
+                                            if selectedColorHex == hex {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    HStack(spacing: 12) {
+                        Button(editingTagId == nil ? "添加标签" : "保存修改") {
+                            let clean = tagName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty else { return }
+                            let id = editingTagId ?? "tag_\(UUID().uuidString.prefix(8))"
+                            preferences.addOrUpdateBillTag(
+                                BillTagDef(id: id, name: clean, colorHex: selectedColorHex)
+                            )
+                            resetEditor()
+                        }
+                        .disabled(tagName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if editingTagId != nil {
+                            Button("取消编辑", role: .cancel) {
+                                resetEditor()
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Section("已有标签（点击编辑，左滑删除）") {
+                    if preferences.billTags.isEmpty {
+                        Text("暂无标签，请在上方添加")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(preferences.billTags) { tag in
+                            Button {
+                                editingTagId = tag.id
+                                tagName = tag.name
+                                selectedColorHex = tag.colorHex
+                                field = .tagName
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(tag.color)
+                                        .frame(width: 12, height: 12)
+                                    Text(tag.name)
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if editingTagId == tag.id {
+                                        Text("编辑中")
+                                            .font(.caption)
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                        }
+                        .onDelete { offsets in
+                            let items = offsets.map { preferences.billTags[$0] }
+                            for item in items {
+                                if editingTagId == item.id {
+                                    resetEditor()
+                                }
+                                preferences.deleteBillTag(id: item.id)
+                            }
+                        }
+                    }
+                }
+            }
+            .ledgerKeyboard($field)
+            .navigationTitle("标签管理")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func resetEditor() {
+        field = nil
+        editingTagId = nil
+        tagName = ""
+    }
+}
+
 // MARK: - 高频模板快记 Sheet
 
 struct QuickTemplatesSheet: View {

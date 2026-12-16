@@ -63,9 +63,12 @@ struct TransactionRowView: View {
     }
 
     private var primaryTitle: String {
-        if !tx.merchantNote.isEmpty { return tx.merchantNote }
-        if !tx.counterparty.isEmpty { return "\(tx.type.displayLabel) · \(tx.counterparty)" }
-        return category.name
+        tx.displayTitle(categoryName: category.name)
+    }
+
+    private var secondaryNotePreview: String? {
+        guard !tx.merchant.isEmpty && !tx.merchantNote.isEmpty else { return nil }
+        return tx.merchantNote
     }
 
     var body: some View {
@@ -79,6 +82,12 @@ struct TransactionRowView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
+                    if tx.receiptLocalPath != nil {
+                        Image(systemName: "paperclip")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+
                     if let badge = tx.type.shortBadge {
                         Text(badge)
                             .font(.caption2.weight(.semibold))
@@ -91,6 +100,10 @@ struct TransactionRowView: View {
 
                 HStack(spacing: 6) {
                     Text(category.name)
+                    if let note = secondaryNotePreview {
+                        Text("·")
+                        Text(note)
+                    }
                     if !tx.paymentMethod.isEmpty {
                         Text("·")
                         Text(tx.paymentMethod)
@@ -106,6 +119,25 @@ struct TransactionRowView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+
+                if !tx.tags.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(tx.tags.prefix(3), id: \.self) { tagName in
+                            Text("#\(tagName)")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.accentColor.opacity(0.1), in: Capsule())
+                                .foregroundStyle(.tint)
+                        }
+                        if tx.tags.count > 3 {
+                            Text("+\(tx.tags.count - 3)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 1)
+                }
 
                 if typeSize.isAccessibilitySize { amountLabel }
             }

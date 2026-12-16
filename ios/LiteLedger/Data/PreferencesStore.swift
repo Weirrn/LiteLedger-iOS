@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -14,6 +15,7 @@ final class PreferencesStore {
         static let quickTemplates = "pref_quick_templates_json"
         static let expenseCategoryOrder = "pref_expense_category_order_json"
         static let incomeCategoryOrder = "pref_income_category_order_json"
+        static let billTags = "pref_bill_tags_json"
     }
 
     private let defaults: UserDefaults
@@ -54,6 +56,10 @@ final class PreferencesStore {
         didSet { Self.encode(incomeCategoryOrder, forKey: Keys.incomeCategoryOrder, in: defaults) }
     }
 
+    var billTags: [BillTagDef] {
+        didSet { Self.encode(billTags, forKey: Keys.billTags, in: defaults) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
@@ -69,6 +75,11 @@ final class PreferencesStore {
         self.quickTemplates = Self.decode([QuickTemplateDef].self, forKey: Keys.quickTemplates, in: defaults) ?? QuickTemplateDef.defaults
         self.expenseCategoryOrder = Self.decode([String].self, forKey: Keys.expenseCategoryOrder, in: defaults) ?? []
         self.incomeCategoryOrder = Self.decode([String].self, forKey: Keys.incomeCategoryOrder, in: defaults) ?? []
+        if defaults.data(forKey: Keys.billTags) != nil {
+            self.billTags = Self.decode([BillTagDef].self, forKey: Keys.billTags, in: defaults) ?? []
+        } else {
+            self.billTags = BillTagDef.defaults
+        }
     }
 
     func addOrUpdateCustomCategory(_ def: CustomCategoryDef) {
@@ -79,6 +90,28 @@ final class PreferencesStore {
 
     func deleteCustomCategory(id: String) {
         customCategories = customCategories.filter { $0.id != id }
+    }
+
+    func addOrUpdateBillTag(_ tag: BillTagDef) {
+        let clean = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let normalized = BillTagDef(id: tag.id, name: clean, colorHex: tag.colorHex)
+        if let idx = billTags.firstIndex(where: { $0.id == tag.id }) {
+            billTags[idx] = normalized
+        } else if !billTags.contains(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+            billTags.append(normalized)
+        }
+    }
+
+    func deleteBillTag(id: String) {
+        billTags = billTags.filter { $0.id != id }
+    }
+
+    func tagColor(for name: String) -> Color {
+        if let found = billTags.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            return found.color
+        }
+        return .accentColor
     }
 
     func mergeCustomCategories(_ incoming: [CustomCategoryDef]) {

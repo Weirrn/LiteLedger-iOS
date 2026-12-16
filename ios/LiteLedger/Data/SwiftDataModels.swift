@@ -9,6 +9,7 @@ final class TransactionRecord {
     var amountCents: Int64
     var categoryId: String
     var paymentMethod: String
+    var merchant: String = ""
     var merchantNote: String
     var counterparty: String
     var loanUid: String?
@@ -17,6 +18,7 @@ final class TransactionRecord {
     var sourceRaw: String
     var receiptLocalPath: String?
     var externalDedupKey: String?
+    var tagsRaw: String = ""
 
     init(
         uid: String = UUID().uuidString,
@@ -25,6 +27,7 @@ final class TransactionRecord {
         amountCents: Int64,
         categoryId: String,
         paymentMethod: String = "",
+        merchant: String = "",
         merchantNote: String = "",
         counterparty: String = "",
         loanUid: String? = nil,
@@ -32,7 +35,8 @@ final class TransactionRecord {
         timestamp: Date = Date(),
         source: TransactionSource = .manual,
         receiptLocalPath: String? = nil,
-        externalDedupKey: String? = nil
+        externalDedupKey: String? = nil,
+        tags: [String] = []
     ) {
         self.uid = uid
         self.typeRaw = type.rawValue
@@ -40,6 +44,7 @@ final class TransactionRecord {
         self.amountCents = amountCents
         self.categoryId = categoryId
         self.paymentMethod = paymentMethod
+        self.merchant = merchant
         self.merchantNote = merchantNote
         self.counterparty = counterparty
         self.loanUid = loanUid
@@ -48,6 +53,7 @@ final class TransactionRecord {
         self.sourceRaw = source.rawValue
         self.receiptLocalPath = receiptLocalPath
         self.externalDedupKey = externalDedupKey
+        self.tagsRaw = Self.encodeTags(tags)
     }
 
     var type: TransactionType {
@@ -68,6 +74,30 @@ final class TransactionRecord {
         set { sourceRaw = newValue.rawValue }
     }
 
+    var tags: [String] {
+        get { Self.decodeTags(tagsRaw) }
+        set { tagsRaw = Self.encodeTags(newValue) }
+    }
+
+    static func encodeTags(_ tags: [String]) -> String {
+        let cleaned = tags
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleaned.isEmpty,
+              let data = try? JSONEncoder().encode(cleaned),
+              let json = String(data: data, encoding: .utf8)
+        else { return "" }
+        return json
+    }
+
+    static func decodeTags(_ raw: String) -> [String] {
+        guard !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
     func toSnapshot() -> TransactionSnapshot {
         TransactionSnapshot(
             uid: uid,
@@ -76,6 +106,7 @@ final class TransactionRecord {
             amountCents: amountCents,
             categoryId: categoryId,
             paymentMethod: paymentMethod,
+            merchant: merchant,
             merchantNote: merchantNote,
             counterparty: counterparty,
             loanUid: loanUid,
@@ -83,7 +114,8 @@ final class TransactionRecord {
             timestamp: timestamp,
             source: source,
             receiptLocalPath: receiptLocalPath,
-            externalDedupKey: externalDedupKey
+            externalDedupKey: externalDedupKey,
+            tags: tags
         )
     }
 }

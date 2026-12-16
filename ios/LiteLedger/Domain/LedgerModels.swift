@@ -253,6 +253,23 @@ struct CustomCategoryDef: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+struct BillTagDef: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let colorHex: Int64
+
+    var color: Color { Color(argbHexSigned: colorHex) }
+
+    static let defaults: [BillTagDef] = [
+        BillTagDef(id: "tag_reimburse", name: "可报销", colorHex: 0xFF2563EB),
+        BillTagDef(id: "tag_trip", name: "出差", colorHex: 0xFF0D9488),
+        BillTagDef(id: "tag_essential", name: "刚需", colorHex: 0xFF006D5B),
+        BillTagDef(id: "tag_party", name: "聚餐", colorHex: 0xFFEA580C),
+        BillTagDef(id: "tag_online", name: "网购", colorHex: 0xFFD946EF),
+        BillTagDef(id: "tag_impulse", name: "冲动消费", colorHex: 0xFFE11D48)
+    ]
+}
+
 enum CategoryCatalog {
     static let defaultExpenseCategories: [LedgerCategory] = [
         LedgerCategory(id: "food_homemade", name: "自做", type: .expense, iconKey: "kitchen", colorHex: 0xFFF59E0B, isCustom: false),
@@ -404,6 +421,7 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
     let amountCents: Int64
     let categoryId: String
     let paymentMethod: String
+    let merchant: String
     let merchantNote: String
     let counterparty: String
     let loanUid: String?
@@ -412,8 +430,52 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
     let source: TransactionSource
     let receiptLocalPath: String?
     let externalDedupKey: String?
+    let tags: [String]
 
     var id: String { uid }
+
+    init(
+        uid: String,
+        type: TransactionType,
+        cashFlowDirection: CashFlowDirection,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String,
+        merchant: String = "",
+        merchantNote: String,
+        counterparty: String,
+        loanUid: String?,
+        parentTransactionUid: String?,
+        timestamp: Date,
+        source: TransactionSource,
+        receiptLocalPath: String?,
+        externalDedupKey: String?,
+        tags: [String] = []
+    ) {
+        self.uid = uid
+        self.type = type
+        self.cashFlowDirection = cashFlowDirection
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.merchant = merchant
+        self.merchantNote = merchantNote
+        self.counterparty = counterparty
+        self.loanUid = loanUid
+        self.parentTransactionUid = parentTransactionUid
+        self.timestamp = timestamp
+        self.source = source
+        self.receiptLocalPath = receiptLocalPath
+        self.externalDedupKey = externalDedupKey
+        self.tags = tags
+    }
+
+    func displayTitle(categoryName: String) -> String {
+        if !merchant.isEmpty { return merchant }
+        if !merchantNote.isEmpty { return merchantNote }
+        if !counterparty.isEmpty { return "\(type.displayLabel) · \(counterparty)" }
+        return categoryName
+    }
 }
 
 struct BudgetSnapshot: Identifiable, Hashable, Sendable {

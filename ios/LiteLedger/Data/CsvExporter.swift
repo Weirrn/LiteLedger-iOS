@@ -8,7 +8,7 @@ enum CsvExporter {
     ) -> Data {
         var lines: [String] = []
         lines.reserveCapacity(transactions.count + 1)
-        lines.append("日期,时间,账务类型,资金方向,分类,金额(元),支付方式,往来对象,商户/备注,记账方式")
+        lines.append("日期,时间,账务类型,资金方向,分类,金额(元),支付方式,支付对象,备注,标签,记账方式")
 
         for tx in transactions {
             let date = Formatters.formatDateKey(date: tx.timestamp)
@@ -18,10 +18,11 @@ enum CsvExporter {
             let catName = CategoryCatalog.byId(tx.categoryId, custom: customCategories).name
             let amountStr = Formatters.formatYuan(cents: tx.amountCents, includeSymbol: false).replacingOccurrences(of: ",", with: "")
             let pay = tx.paymentMethod.isEmpty ? "未填" : tx.paymentMethod
-            let counterparty = csvEscape(tx.counterparty)
+            let merchant = csvEscape(tx.merchant)
             let note = csvEscape(tx.merchantNote)
+            let tags = csvEscape(tx.tags.joined(separator: " / "))
             let source = tx.source.displayLabel
-            lines.append("\(date),\(time),\(typeLabel),\(dirLabel),\(catName),\(amountStr),\(pay),\(counterparty),\(note),\(source)")
+            lines.append("\(date),\(time),\(typeLabel),\(dirLabel),\(catName),\(amountStr),\(pay),\(merchant),\(note),\(tags),\(source)")
         }
 
         let content = lines.joined(separator: "\n") + "\n"

@@ -98,13 +98,17 @@ final class LedgerStore {
         advanceCounterparty: String = "",
         categoryId: String,
         paymentMethod: String,
+        merchant: String = "",
         merchantNote: String,
         timestamp: Date,
         source: TransactionSource = .manual,
         receiptLocalPath: String? = nil,
-        externalDedupKey: String? = nil
+        externalDedupKey: String? = nil,
+        tags: [String] = []
     ) throws -> String {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
+        let cleanMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if type == .expense && advanceCents > 0 && advanceCents <= amountCents {
             let personalCents = amountCents - advanceCents
@@ -115,19 +119,22 @@ final class LedgerStore {
                     amountCents: personalCents,
                     categoryId: categoryId,
                     paymentMethod: paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
-                    merchantNote: merchantNote.trimmingCharacters(in: .whitespacesAndNewlines),
+                    merchant: cleanMerchant,
+                    merchantNote: cleanNote,
                     counterparty: advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines),
                     timestamp: timestamp,
                     source: source,
                     receiptLocalPath: receiptLocalPath,
-                    externalDedupKey: externalDedupKey
+                    externalDedupKey: externalDedupKey,
+                    tags: tags
                 )
                 modelContext.insert(expense)
                 expenseUid = expense.uid
             }
-            let advNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let baseDesc = !cleanMerchant.isEmpty ? cleanMerchant : cleanNote
+            let advNote = baseDesc.isEmpty
                 ? "替\(advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines))垫付"
-                : "\(merchantNote.trimmingCharacters(in: .whitespacesAndNewlines))（垫付）"
+                : "\(baseDesc)（垫付）"
             _ = try createLoan(
                 direction: .lend,
                 counterparty: advanceCounterparty.isEmpty ? "他人" : advanceCounterparty,
@@ -148,12 +155,14 @@ final class LedgerStore {
             amountCents: amountCents,
             categoryId: categoryId,
             paymentMethod: paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
-            merchantNote: merchantNote.trimmingCharacters(in: .whitespacesAndNewlines),
+            merchant: cleanMerchant,
+            merchantNote: cleanNote,
             counterparty: advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines),
             timestamp: timestamp,
             source: source,
             receiptLocalPath: receiptLocalPath,
-            externalDedupKey: externalDedupKey
+            externalDedupKey: externalDedupKey,
+            tags: tags
         )
         modelContext.insert(record)
         if type == .income {
@@ -174,7 +183,8 @@ final class LedgerStore {
                 amountCents: draft.amountCents,
                 categoryId: draft.categoryId,
                 paymentMethod: draft.paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
-                merchantNote: draft.merchantNoteForSaving,
+                merchant: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                merchantNote: draft.note.trimmingCharacters(in: .whitespacesAndNewlines),
                 timestamp: draft.timestamp,
                 source: .import,
                 externalDedupKey: draft.externalDedupKey
@@ -208,8 +218,11 @@ final class LedgerStore {
         categoryId: String,
         timestamp: Date,
         paymentMethod: String,
+        merchant: String = "",
         merchantNote: String,
-        counterparty: String
+        counterparty: String? = nil,
+        tags: [String] = [],
+        receiptLocalPath: String? = nil
     ) throws {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
         guard let target = fetchTransaction(uid: uid) else {
@@ -219,8 +232,13 @@ final class LedgerStore {
         target.categoryId = categoryId
         target.timestamp = timestamp
         target.paymentMethod = paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         target.merchantNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        target.counterparty = counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let counterparty {
+            target.counterparty = counterparty.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        target.tags = tags
+        target.receiptLocalPath = receiptLocalPath
         saveAndRefresh()
     }
 

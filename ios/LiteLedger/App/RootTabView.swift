@@ -14,6 +14,7 @@ enum ActiveSheet: Identifiable {
     case recurring
     case customCategories
     case paymentMethods
+    case tagManagement
     case scanReceipt
     case aiSettings
     case importBills
@@ -26,6 +27,7 @@ enum ActiveSheet: Identifiable {
         case .recurring: return "recurring"
         case .customCategories: return "custom_categories"
         case .paymentMethods: return "payment_methods"
+        case .tagManagement: return "tag_management"
         case .scanReceipt: return "scan_receipt"
         case .aiSettings: return "ai_settings"
         case .importBills: return "import_bills"
@@ -111,6 +113,7 @@ struct RootTabView: View {
                         onOpenAiSettings: { activeSheet = .aiSettings },
                         onOpenCustomCategories: { activeSheet = .customCategories },
                         onOpenPaymentMethods: { activeSheet = .paymentMethods },
+                        onOpenTagManagement: { activeSheet = .tagManagement },
                         onOpenQuickTemplates: { activeSheet = .templates },
                         onOpenRecurring: { activeSheet = .recurring },
                         onOpenBillImport: { activeSheet = .importBills }
@@ -200,6 +203,11 @@ struct RootTabView: View {
 
         case .paymentMethods:
             PaymentMethodManagementSheet(preferences: preferencesStore)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+
+        case .tagManagement:
+            TagManagementSheet(preferences: preferencesStore)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
 

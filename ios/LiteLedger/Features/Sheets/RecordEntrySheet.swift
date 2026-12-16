@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum RecordEntryMode: Int, CaseIterable, Identifiable {
     case manual = 0
@@ -9,7 +10,7 @@ enum RecordEntryMode: Int, CaseIterable, Identifiable {
 }
 
 struct RecordEntrySheet: View {
-    private enum Field: Hashable { case amount, advance, advancePerson, loanPerson, note }
+    private enum Field: Hashable { case amount, merchant, note, advance, advancePerson, loanPerson }
     @FocusState private var field: Field?
 
     @Environment(\.dismiss) private var dismiss
@@ -24,7 +25,11 @@ struct RecordEntrySheet: View {
     @State private var amountText: String = ""
     @State private var categoryId: String = "food_takeout"
     @State private var paymentMethod: String = "零钱"
+    @State private var merchant: String = ""
     @State private var merchantNote: String = ""
+    @State private var selectedTags: [String] = []
+    @State private var receiptImage: UIImage?
+    @State private var showTagManager: Bool = false
     @State private var timestamp: Date = Date()
 
     // 支出 + 帮人垫付拆分
@@ -102,8 +107,24 @@ struct RecordEntrySheet: View {
                     if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
                         InputWarning("请输入大于零的金额，最多两位小数")
                     }
-                    TextField(entryMode == .manual ? "商户或备注（可选）" : "备注（可选）", text: $merchantNote)
-                        .focused($field, equals: .note)
+                    if entryMode == .manual {
+                        LabeledContent("支付对象") {
+                            TextField("商户或收付款方（可选）", text: $merchant)
+                                .focused($field, equals: .merchant)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        LabeledContent("备注") {
+                            TextField("补充说明（可选）", text: $merchantNote)
+                                .focused($field, equals: .note)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    } else {
+                        LabeledContent("备注") {
+                            TextField("补充说明（可选）", text: $merchantNote)
+                                .focused($field, equals: .note)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
                 }
 
                 if entryMode == .manual {
@@ -161,13 +182,44 @@ struct RecordEntrySheet: View {
                         }
                     }
                 } else {
-                    Section("往来对象与期限") {
+                    Section("借还对象与期限") {
                         TextField("对方姓名/称呼（必填）", text: $loanCounterparty)
                             .focused($field, equals: .loanPerson)
                         Toggle("设置预计归还日期", isOn: $hasDueDate)
                         if hasDueDate {
                             DatePicker("预计日期", selection: $loanDueDate, displayedComponents: .date)
                         }
+                    }
+                }
+
+                if entryMode == .manual {
+                    Section {
+                        TagSelectionSectionContent(
+                            preferences: preferences,
+                            selectedTags: $selectedTags,
+                            onOpenManageTags: {
+                                field = nil
+                                showTagManager = true
+                            }
+                        )
+                    } header: {
+                        HStack {
+                            Text("标签（可选）")
+                            Spacer()
+                            Button("管理标签") {
+                                field = nil
+                                showTagManager = true
+                            }
+                            .font(.caption.weight(.semibold))
+                            .textCase(nil)
+                        }
+                    }
+
+                    Section("票据附件（可选）") {
+                        ReceiptAttachmentSectionContent(
+                            receiptImage: $receiptImage,
+                            onRemove: { receiptImage = nil }
+                        )
                     }
                 }
 
@@ -201,6 +253,11 @@ struct RecordEntrySheet: View {
             )) {
                 Button("好", role: .cancel) {}
             } message: { Text(saveError ?? "") }
+            .sheet(isPresented: $showTagManager) {
+                TagManagementSheet(preferences: preferences)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
             .sensoryFeedback(.selection, trigger: categoryId) { old, new in
                 old != new && !amountText.isEmpty
             }
@@ -240,8 +297,8 @@ struct RecordEntrySheet: View {
     }
 
     private var hasDraft: Bool {
-        [amountText, merchantNote, advanceAmountText, advanceCounterparty, loanCounterparty]
-            .contains { !$0.isEmpty }
+        [amountText, merchant, merchantNote, advanceAmountText, advanceCounterparty, loanCounterparty]
+            .contains { !$0.isEmpty } || !selectedTags.isEmpty || receiptImage != nil
     }
 
     private var splittingExpense: Bool {
@@ -250,8 +307,8 @@ struct RecordEntrySheet: View {
 
     private var inputOrder: [Field] {
         if entryMode == .loan { return [.amount, .note, .loanPerson] }
-        if splittingExpense { return [.amount, .note, .advance, .advancePerson] }
-        return [.amount, .note]
+        if splittingExpense { return [.amount, .merchant, .note, .advance, .advancePerson] }
+        return [.amount, .merchant, .note]
     }
 
     private var advanceWarning: String? {
@@ -287,6 +344,7 @@ struct RecordEntrySheet: View {
                 ledgerStore.showToast("已记录\(loanDirection.displayLabel)")
             } else {
                 let advCents = splittingExpense ? (LedgerAmountInput.cents(advanceAmountText) ?? 0) : 0
+                let savedReceiptPath = receiptImage.flatMap { ReceiptPhotoStore.saveImage($0) }
                 _ = try ledgerStore.saveManualTransaction(
                     type: txType,
                     amountCents: cents,
@@ -294,9 +352,12 @@ struct RecordEntrySheet: View {
                     advanceCounterparty: advanceCounterparty,
                     categoryId: categoryId,
                     paymentMethod: paymentMethod,
+                    merchant: merchant,
                     merchantNote: merchantNote,
                     timestamp: timestamp,
-                    source: .manual
+                    source: .manual,
+                    receiptLocalPath: savedReceiptPath,
+                    tags: selectedTags
                 )
                 ledgerStore.showToast("已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))")
             }

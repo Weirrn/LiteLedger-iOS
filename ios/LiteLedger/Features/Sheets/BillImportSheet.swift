@@ -1124,9 +1124,15 @@ private struct ImportedDraftEditorSheet: View {
                     }
                 }
 
-                Section("标题与备注") {
-                    TextField("商户 / 标题", text: $draft.title)
-                    TextField("补充备注（可选）", text: $draft.note)
+                Section("支付对象与备注") {
+                    LabeledContent("支付对象") {
+                        TextField("商户或收付款方（可选）", text: $draft.title)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("备注") {
+                        TextField("补充说明（可选）", text: $draft.note)
+                            .multilineTextAlignment(.trailing)
+                    }
                 }
 
                 if !draft.duplicateMatches.isEmpty {

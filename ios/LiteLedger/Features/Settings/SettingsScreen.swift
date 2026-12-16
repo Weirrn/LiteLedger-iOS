@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     let onOpenAiSettings: () -> Void
     let onOpenCustomCategories: () -> Void
     let onOpenPaymentMethods: () -> Void
+    let onOpenTagManagement: () -> Void
     let onOpenQuickTemplates: () -> Void
     let onOpenRecurring: () -> Void
     let onOpenBillImport: () -> Void
@@ -124,6 +125,16 @@ struct SettingsScreen: View {
                         Label("支付方式标签", systemImage: "creditcard")
                         Spacer()
                         Text("\(preferences.paymentMethods.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(.primary)
+
+                Button(action: onOpenTagManagement) {
+                    HStack {
+                        Label("账单标签管理", systemImage: "tag")
+                        Spacer()
+                        Text("\(preferences.billTags.count)")
                             .foregroundStyle(.secondary)
                     }
                 }

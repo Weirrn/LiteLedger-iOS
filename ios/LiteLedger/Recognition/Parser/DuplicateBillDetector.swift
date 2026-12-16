@@ -42,7 +42,8 @@ enum DuplicateBillDetector {
             let deltaSec = draft.transactionDate.map { abs(existing.timestamp.timeIntervalSince($0)) } ?? Double.greatestFiniteMagnitude
 
             if sameAmount && sameType && deltaSec <= nearbyWindowSeconds {
-                let similar = isMerchantSimilar(draft.merchant, existing.merchantNote)
+                let existingTitle = existing.merchant.isEmpty ? existing.merchantNote : existing.merchant
+                let similar = isMerchantSimilar(draft.merchant, existingTitle)
                 if deltaSec <= strongWindowSeconds && similar {
                     reasons.append("金额、商户、类型一致且时间相近（2小时内）")
                     score += 85

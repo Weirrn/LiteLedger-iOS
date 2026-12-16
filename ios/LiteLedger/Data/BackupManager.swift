@@ -126,6 +126,7 @@ enum BackupManager {
         let amountCents: Int64?
         let categoryId: String?
         let paymentMethod: String?
+        let merchant: String?
         let merchantNote: String?
         let counterparty: String?
         let loanUid: String?
@@ -133,6 +134,7 @@ enum BackupManager {
         let timestamp: Int64?
         let source: String?
         let externalDedupKey: String?
+        let tags: [String]?
     }
 
     private struct BudgetDTO: Codable {
@@ -192,13 +194,15 @@ enum BackupManager {
                     amountCents: $0.amountCents,
                     categoryId: $0.categoryId,
                     paymentMethod: $0.paymentMethod,
+                    merchant: $0.merchant.isEmpty ? nil : $0.merchant,
                     merchantNote: $0.merchantNote,
                     counterparty: $0.counterparty,
                     loanUid: $0.loanUid,
                     parentTransactionUid: $0.parentTransactionUid,
                     timestamp: toMillis($0.timestamp),
                     source: $0.source.rawValue,
-                    externalDedupKey: $0.externalDedupKey
+                    externalDedupKey: $0.externalDedupKey,
+                    tags: $0.tags.isEmpty ? nil : $0.tags
                 )
             },
             budgets: budgets.map {
@@ -355,13 +359,15 @@ enum BackupManager {
                 amountCents: amount,
                 categoryId: cat.mappedValue,
                 paymentMethod: pay.mappedValue,
+                merchant: dto.merchant ?? "",
                 merchantNote: note,
                 counterparty: dto.counterparty ?? "",
                 loanUid: dto.loanUid,
                 parentTransactionUid: dto.parentTransactionUid,
                 timestamp: ts,
                 source: TransactionSource(rawValue: dto.source ?? "") ?? .import,
-                externalDedupKey: dto.externalDedupKey
+                externalDedupKey: dto.externalDedupKey,
+                tags: dto.tags ?? []
             )
             store.modelContext.insert(record)
             addedTx += 1
