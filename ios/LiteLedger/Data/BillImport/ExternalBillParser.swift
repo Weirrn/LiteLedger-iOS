@@ -267,7 +267,7 @@ enum ExternalBillParser {
             )
 
             var rawFields: [BillRawField] = []
-            appendRawField(&rawFields, "交易时间", map["交易时间"])
+            appendRawField(&rawFields, "交易时间", formatDateForDisplay(date))
             appendRawField(&rawFields, "交易类型", txTypeRaw)
             appendRawField(&rawFields, "交易对方", counterparty)
             appendRawField(&rawFields, "商品", product)
@@ -617,6 +617,11 @@ enum ExternalBillParser {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
+        // 兼容 Excel 1900 序列日期浮点数（如微信新版 .xlsx 中的 46371.65692129629）
+        if let serial = Double(trimmed), serial >= 20_000, serial <= 100_000 {
+            return dateFromExcelSerial(serial)
+        }
+
         let formats = [
             "yyyy-MM-dd HH:mm:ss",
             "yyyy/MM/dd HH:mm:ss",
@@ -635,6 +640,30 @@ enum ExternalBillParser {
             }
         }
         return nil
+    }
+
+    /// Excel 1900 日期系统基准为 1899-12-30 00:00:00（包含 1900 年闰年偏移），微信账单按本地时间存储
+    static func dateFromExcelSerial(_ serial: Double) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.current
+        guard let epoch = calendar.date(from: DateComponents(year: 1899, month: 12, day: 30, hour: 0, minute: 0, second: 0)) else {
+            return nil
+        }
+        let wholeDays = Int(floor(serial))
+        let fraction = serial - Double(wholeDays)
+        let secondsInDay = Int((fraction * 86_400.0).rounded())
+        guard let dayDate = calendar.date(byAdding: .day, value: wholeDays, to: epoch) else {
+            return nil
+        }
+        return calendar.date(byAdding: .second, value: secondsInDay, to: dayDate)
+    }
+
+    private static func formatDateForDisplay(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.string(from: date)
     }
 
     /// 跨进程稳定的 FNV-1a 64-bit 指纹，用于无交易单号账单的幂等去重

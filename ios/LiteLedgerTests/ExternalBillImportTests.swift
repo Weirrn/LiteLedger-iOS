@@ -89,7 +89,7 @@ final class ExternalBillImportTests: XCTestCase {
               <c r="K2" t="s"><v>11</v></c>
             </row>
             <row r="3">
-              <c r="A3" t="inlineStr"><is><t>2026-12-15 15:45:58</t></is></c>
+              <c r="A3" s="1"><v>46371.65692129629</v></c>
               <c r="B3" t="inlineStr"><is><t>商户消费</t></is></c>
               <c r="C3" t="inlineStr"><is><t>拼多多平台商户</t></is></c>
               <c r="D3" t="inlineStr"><is><t>好友代付订单，商户单号XP19261215</t></is></c>
@@ -126,6 +126,15 @@ final class ExternalBillImportTests: XCTestCase {
         let parsed = try ExternalBillParser.parse(data: xlsxData, fileName: "微信支付账单流水文件.xlsx")
         XCTAssertEqual(parsed.summary.platform, .wechat)
         XCTAssertEqual(parsed.records.count, 2)
+
+        // 验证 Excel 序列日期 46371.65692129629 精确还原为 2026-12-15 15:45:58
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: parsed.records[0].timestamp)
+        XCTAssertEqual(comps.year, 2026)
+        XCTAssertEqual(comps.month, 12)
+        XCTAssertEqual(comps.day, 15)
+        XCTAssertEqual(comps.hour, 15)
+        XCTAssertEqual(comps.minute, 45)
+        XCTAssertEqual(comps.second, 58)
 
         // 模拟第一笔已经导入过账本（按交易单号精确查重）
         let existing = TransactionSnapshot(
