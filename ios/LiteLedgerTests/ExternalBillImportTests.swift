@@ -262,12 +262,13 @@ final class ExternalBillImportTests: XCTestCase {
     }
 
     private func deflateRaw(_ raw: Data) throws -> Data {
-        var out = Data(count: max(raw.count + 256, 512))
+        let capacity = max(raw.count + 256, 512)
+        var out = Data(count: capacity)
         let compressedSize: Int = out.withUnsafeMutableBytes { dst in
             raw.withUnsafeBytes { src in
                 guard let d = dst.bindMemory(to: UInt8.self).baseAddress,
                       let s = src.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-                return compression_encode_buffer(d, out.count, s, raw.count, nil, COMPRESSION_ZLIB)
+                return compression_encode_buffer(d, capacity, s, raw.count, nil, COMPRESSION_ZLIB)
             }
         }
         XCTAssertGreaterThan(compressedSize, 0)
