@@ -370,10 +370,10 @@ struct LedgerScreen: View {
                     .foregroundStyle(.primary)
             }
 
-            // 次级指标：收入与结余（紧凑双栏）
+            // 次级指标：收入与收支差额。差额不代表银行账户余额。
             layout {
                 compactMetric("收入", cents: summary.incomeCents, color: financeColors.income)
-                compactMetric("结余", cents: summary.netBalanceCents,
+                compactMetric("收支差额", cents: summary.netBalanceCents,
                               color: summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense)
             }
 

@@ -139,6 +139,30 @@ struct BudgetAndLoansScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if let totalItem = progressItems.first {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("当前已使用")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(Formatters.formatCompactYuan(cents: totalItem.netSpentCents, privacyBlur: preferences.privacyBlurEnabled))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 8)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("月末预计")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(Formatters.formatCompactYuan(cents: insights.projectedMonthEndCents, privacyBlur: preferences.privacyBlurEnabled))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(insights.isProjectedOverspend ? financeColors.budgetExceeded : .primary)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+
                 Text(preferences.privacyBlurEnabled ? "已隐藏预算金额" : insights.paceSummaryText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -230,6 +254,8 @@ struct BudgetAndLoansScreen: View {
                 if item.isConfigured && !isTotal {
                     ProgressView(value: min(max(item.ratio, 0), 1))
                         .tint(barColor)
+                        .accessibilityLabel("\(item.title)预算使用率")
+                        .accessibilityValue("\(Int(item.ratio * 100))%")
                 }
             }
             .padding(.vertical, 3)
