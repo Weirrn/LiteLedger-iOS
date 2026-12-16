@@ -26,6 +26,7 @@ struct LedgerScreen: View {
 
     let onOpenQuickRecord: () -> Void
     let onOpenScanReceipt: () -> Void
+    let onOpenImportBills: () -> Void
     let onOpenTemplates: () -> Void
     let onOpenLoanRecord: () -> Void
     let onOpenRecurring: () -> Void
@@ -208,6 +209,7 @@ struct LedgerScreen: View {
             QuickRecordToolbarMenu(
                 onQuickRecord: onOpenQuickRecord,
                 onScanReceipt: onOpenScanReceipt,
+                onImportBills: onOpenImportBills,
                 onOpenTemplates: onOpenTemplates,
                 onRecordLoan: onOpenLoanRecord,
                 onOpenRecurring: onOpenRecurring

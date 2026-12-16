@@ -121,10 +121,11 @@ struct TransactionRowView: View {
     }
 }
 
-/// 导航栏右上角原生记账入口（轻点记一笔，菜单提供识图/模板/借还/周期）
+/// 导航栏右上角原生记账入口（轻点记一笔，菜单提供识图/导入账单/模板/借还/周期）
 struct QuickRecordToolbarMenu: ToolbarContent {
     let onQuickRecord: () -> Void
     let onScanReceipt: () -> Void
+    let onImportBills: () -> Void
     let onOpenTemplates: () -> Void
     let onRecordLoan: () -> Void
     let onOpenRecurring: () -> Void
@@ -134,6 +135,9 @@ struct QuickRecordToolbarMenu: ToolbarContent {
             Menu {
                 Button(action: onScanReceipt) {
                     Label("拍照 / 截图识图", systemImage: "doc.text.viewfinder")
+                }
+                Button(action: onImportBills) {
+                    Label("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down")
                 }
                 Button(action: onOpenTemplates) {
                     Label("高频模板快记", systemImage: "bolt.fill")

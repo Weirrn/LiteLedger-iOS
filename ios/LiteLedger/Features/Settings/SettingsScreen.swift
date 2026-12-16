@@ -13,6 +13,7 @@ struct SettingsScreen: View {
     let onOpenPaymentMethods: () -> Void
     let onOpenQuickTemplates: () -> Void
     let onOpenRecurring: () -> Void
+    let onOpenBillImport: () -> Void
 
     @State private var exportDocument: LedgerExportDocument?
     @State private var exportContentType: UTType = .json
@@ -140,6 +141,10 @@ struct SettingsScreen: View {
             }
 
             Section {
+                Button(action: onOpenBillImport) {
+                    Label("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down")
+                }
+
                 Button {
                     prepareJsonBackupExport()
                 } label: {

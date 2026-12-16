@@ -165,6 +165,43 @@ final class LedgerStore {
         return record.uid
     }
 
+    @discardableResult
+    func importBillDrafts(_ drafts: [ImportedBillDraft]) -> [String] {
+        var insertedUids: [String] = []
+        for draft in drafts where draft.amountCents > 0 {
+            let record = TransactionRecord(
+                type: draft.type,
+                amountCents: draft.amountCents,
+                categoryId: draft.categoryId,
+                paymentMethod: draft.paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
+                merchantNote: draft.merchantNoteForSaving,
+                timestamp: draft.timestamp,
+                source: .import,
+                externalDedupKey: draft.externalDedupKey
+            )
+            modelContext.insert(record)
+            insertedUids.append(record.uid)
+        }
+        if !insertedUids.isEmpty {
+            saveAndRefresh()
+        }
+        return insertedUids
+    }
+
+    func deleteTransactions(uids: [String]) {
+        guard !uids.isEmpty else { return }
+        var deletedCount = 0
+        for uid in uids {
+            if let existing = fetchTransaction(uid: uid) {
+                modelContext.delete(existing)
+                deletedCount += 1
+            }
+        }
+        if deletedCount > 0 {
+            saveAndRefresh()
+        }
+    }
+
     func updateTransaction(
         uid: String,
         amountCents: Int64,

@@ -16,6 +16,7 @@ enum ActiveSheet: Identifiable {
     case paymentMethods
     case scanReceipt
     case aiSettings
+    case importBills
 
     var id: String {
         switch self {
@@ -27,6 +28,7 @@ enum ActiveSheet: Identifiable {
         case .paymentMethods: return "payment_methods"
         case .scanReceipt: return "scan_receipt"
         case .aiSettings: return "ai_settings"
+        case .importBills: return "import_bills"
         }
     }
 }
@@ -56,6 +58,7 @@ struct RootTabView: View {
                         selectedMonth: $selectedMonth,
                         onOpenQuickRecord: { activeSheet = .record(.manual) },
                         onOpenScanReceipt: { activeSheet = .scanReceipt },
+                        onOpenImportBills: { activeSheet = .importBills },
                         onOpenTemplates: { activeSheet = .templates },
                         onOpenLoanRecord: { activeSheet = .record(.loan) },
                         onOpenRecurring: { activeSheet = .recurring },
@@ -109,7 +112,8 @@ struct RootTabView: View {
                         onOpenCustomCategories: { activeSheet = .customCategories },
                         onOpenPaymentMethods: { activeSheet = .paymentMethods },
                         onOpenQuickTemplates: { activeSheet = .templates },
-                        onOpenRecurring: { activeSheet = .recurring }
+                        onOpenRecurring: { activeSheet = .recurring },
+                        onOpenBillImport: { activeSheet = .importBills }
                     )
                 }
             }
@@ -215,6 +219,14 @@ struct RootTabView: View {
             AiSettingsSheet(aiConfigStore: aiConfigStore)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+
+        case .importBills:
+            BillImportSheet(
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
     }
 
