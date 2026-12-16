@@ -304,11 +304,19 @@ struct LedgerScreen: View {
 
             layout {
                 Button(action: onOpenQuickRecord) {
-                    Label("记一笔", systemImage: "plus").frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                        Text("记一笔")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .ledgerAction()
                 Button(action: onOpenScanReceipt) {
-                    Label("识图", systemImage: "doc.viewfinder").frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.viewfinder")
+                        Text("识图")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .ledgerAction(prominent: false)
             }

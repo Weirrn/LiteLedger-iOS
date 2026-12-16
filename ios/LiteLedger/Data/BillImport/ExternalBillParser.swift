@@ -109,12 +109,17 @@ enum ExternalBillParser {
     // MARK: - RFC 4180 CSV 解析器
 
     static func parseCsvRows(_ text: String) -> [[String]] {
+        // Swift 中 Character 会把 "\r\n" 合并为单个字形簇，必须先统一为 "\n"
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
         var rows: [[String]] = []
         var currentRow: [String] = []
         var currentField = ""
         var inQuotes = false
 
-        let chars = Array(text)
+        let chars = Array(normalized)
         var i = 0
         while i < chars.count {
             let c = chars[i]
@@ -136,10 +141,7 @@ enum ExternalBillParser {
                 } else if c == "," {
                     currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
                     currentField = ""
-                } else if c == "\r" || c == "\n" {
-                    if c == "\r" && i + 1 < chars.count && chars[i + 1] == "\n" {
-                        i += 1
-                    }
+                } else if c == "\n" {
                     currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
                     currentField = ""
                     if currentRow.contains(where: { !$0.isEmpty }) {
