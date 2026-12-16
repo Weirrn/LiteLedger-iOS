@@ -87,6 +87,24 @@ final class LedgerCalculatorTests: XCTestCase {
         XCTAssertEqual(takeout?.ratio ?? 0, 0.4, accuracy: 0.0001)
     }
 
+    func testEnteredAmountsKeepCentsAndAcceptCurrencyPaste() {
+        XCTAssertEqual(LedgerAmountInput.cents("12."), 1200)
+        XCTAssertEqual(LedgerAmountInput.cents("12.0"), 1200)
+        XCTAssertEqual(LedgerAmountInput.cents("12.05"), 1205)
+        XCTAssertEqual(LedgerAmountInput.cents(".09"), 9)
+        XCTAssertEqual(LedgerAmountInput.cents(" ￥ 1,234.56 "), 123456)
+        for cents: Int64 in [1, 10, 100, 1001, 123456, Int64.max] {
+            XCTAssertEqual(LedgerAmountInput.cents(Formatters.centsToInputString(cents)), cents)
+        }
+    }
+
+    func testEnteredAmountsRejectInvalidAndOverflowingValues() {
+        for value in ["", ".", "0", "-1", "1.234", "1.2.3", "13元", "1e3", "0.00",
+                      "2,50", "1,2,345", "1 20", "92233720368547758.08"] {
+            XCTAssertNil(LedgerAmountInput.cents(value), value)
+        }
+    }
+
     func testExactCentsParsingWithoutFloatingPointDrift() {
         XCTAssertEqual(Formatters.parseYuanToCents("19.99"), 1999)
         XCTAssertEqual(Formatters.parseYuanToCents("¥1,234.56"), 123456)

@@ -3,6 +3,9 @@ import SwiftUI
 import UIKit
 
 struct ReceiptScanSheet: View {
+    private enum Field: Hashable { case amount(String), merchant(String) }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.financeColors) private var financeColors
 
@@ -24,6 +27,13 @@ struct ReceiptScanSheet: View {
     @State private var keyRequiredNotice: String?
     @State private var errorMessage: String?
     @State private var saveTrigger = false
+    @State private var saveFailure: String?
+
+    @State private var amountEdits: [String: String] = [:]
+
+    private var inputOrder: [Field] {
+        drafts.flatMap { [Field.amount($0.id), Field.merchant($0.id)] }
+    }
 
     private var orchestrator: RecognitionOrchestrator {
         RecognitionOrchestrator(aiConfigStore: aiConfigStore)
@@ -56,6 +66,7 @@ struct ReceiptScanSheet: View {
                     }
                     .controlSize(.large)
                     .groupedLedgerActions()
+                    .disabled(isProcessing)
                     .padding(.vertical, 8)
                     .listRowBackground(SummaryBackground())
 
@@ -134,6 +145,7 @@ struct ReceiptScanSheet: View {
                                     }
                                 }
                                 .font(.caption.weight(.semibold))
+                                .disabled(isProcessing)
                             }
                         }
 
@@ -191,19 +203,7 @@ struct ReceiptScanSheet: View {
                                     .padding(.vertical, 2)
                                 }
 
-                                HStack {
-                                    Text("实付金额")
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    TextField("0.00", text: Binding(
-                                        get: { Formatters.centsToInputString(draft.amountCents) },
-                                        set: { draft.amountCents = Formatters.parseYuanToCents($0) ?? 0 }
-                                    ))
-                                    .keyboardType(.decimalPad)
-                                    .multilineTextAlignment(.trailing)
-                                    .font(.system(.body, design: .rounded).weight(.bold))
-                                    .monospacedDigit()
-                                }
+                                amountRow($draft)
 
                                 Picker("类型", selection: $draft.type) {
                                     Text("支出").tag(TransactionType.expense)
@@ -225,6 +225,7 @@ struct ReceiptScanSheet: View {
                                 }
 
                                 TextField("商户 / 备注", text: $draft.merchant)
+                                    .focused($field, equals: .merchant(draft.id))
 
                                 DatePicker(
                                     "交易时间",
@@ -238,7 +239,10 @@ struct ReceiptScanSheet: View {
                         }
 
                         Section {
-                            let selectedCount = drafts.filter { $0.selectedForSave && $0.amountCents > 0 }.count
+                            let selectedCount = drafts.filter { $0.selectedForSave }.count
+                            if hasInvalidSelection {
+                                InputWarning("勾选的账单中有无效金额，请修改后保存")
+                            }
                             Button {
                                 saveSelectedDrafts()
                             } label: {
@@ -247,7 +251,7 @@ struct ReceiptScanSheet: View {
                                     .frame(maxWidth: .infinity)
                             }
                             .ledgerAction()
-                            .disabled(selectedCount == 0)
+                            .disabled(isProcessing || selectedCount == 0 || hasInvalidSelection)
                         }
                     }
                 } else if !isProcessing {
@@ -285,6 +289,7 @@ struct ReceiptScanSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .ledgerKeyboard($field, order: inputOrder)
             .navigationTitle("账单识图")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -311,11 +316,43 @@ struct ReceiptScanSheet: View {
                     runRecognition(image: image, data: data, forceCloud: false)
                 }
             }
+            .alert("有账单未保存", isPresented: Binding(
+                get: { saveFailure != nil }, set: { if !$0 { saveFailure = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: { Text(saveFailure ?? "") }
             .sensoryFeedback(.success, trigger: saveTrigger)
         }
     }
 
+    private func amountRow(_ item: Binding<RecognizedTransactionDraft>) -> some View {
+        let id = item.wrappedValue.id
+        let text = Binding<String>(
+            get: { amountEdits[id] ?? Formatters.centsToInputString(item.wrappedValue.amountCents) },
+            set: { raw in
+                // 保留 12.、12.0 等中间态，避免每敲一个数字就重排光标。
+                amountEdits[id] = raw
+                item.wrappedValue.amountCents = LedgerAmountInput.cents(raw) ?? 0
+            }
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("实付金额") {
+                TextField("0.00", text: text)
+                    .focused($field, equals: .amount(id))
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.system(.body, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                    .accessibilityLabel("实付金额，元")
+            }
+            if item.wrappedValue.selectedForSave && item.wrappedValue.amountCents <= 0 {
+                InputWarning("请填写有效金额或取消勾选这笔账单")
+            }
+        }
+    }
+
     private func runRecognition(image: UIImage, data: Data?, forceCloud: Bool) {
+        field = nil
         isProcessing = true
         errorMessage = nil
         keyRequiredNotice = nil
@@ -366,6 +403,8 @@ struct ReceiptScanSheet: View {
     }
 
     private func applyOutcome(_ outcome: OrchestratedRecognitionOutcome) {
+        field = nil
+        amountEdits.removeAll()
         switch outcome {
         case .completed(let res):
             result = res
@@ -378,11 +417,18 @@ struct ReceiptScanSheet: View {
         }
     }
 
+    private var hasInvalidSelection: Bool {
+        drafts.contains { $0.selectedForSave && $0.amountCents <= 0 }
+    }
+
     private func saveSelectedDrafts() {
-        let toSave = drafts.filter { $0.selectedForSave && $0.amountCents > 0 }
+        guard !isProcessing, !hasInvalidSelection else { return }
+        field = nil
+        let toSave = drafts.filter { $0.selectedForSave }
         guard !toSave.isEmpty else { return }
         let hash = result?.imageHash ?? ""
         var savedCount = 0
+        var savedIDs = Set<String>()
         for draft in toSave {
             let dedupKey = DuplicateBillDetector.buildDedupKey(imageHash: hash, transactionId: draft.transactionId)
             if (try? ledgerStore.saveManualTransaction(
@@ -396,7 +442,15 @@ struct ReceiptScanSheet: View {
                 externalDedupKey: dedupKey
             )) != nil {
                 savedCount += 1
+                savedIDs.insert(draft.id)
             }
+        }
+        if savedCount < toSave.count {
+            for index in drafts.indices where savedIDs.contains(drafts[index].id) {
+                drafts[index].selectedForSave = false
+            }
+            saveFailure = "已保存 \(savedCount) 笔，仍有 \(toSave.count - savedCount) 笔未保存。请检查仍勾选的账单后重试。"
+            return
         }
         saveTrigger.toggle()
         ledgerStore.showToast("已写入 \(savedCount) 笔识图账单")

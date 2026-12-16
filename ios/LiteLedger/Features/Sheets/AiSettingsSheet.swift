@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct AiSettingsSheet: View {
+    private enum Field: Hashable { case endpoint, model, key }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let aiConfigStore: AiConfigStore
 
@@ -50,16 +53,19 @@ struct AiSettingsSheet: View {
                         }
                     }
                     .onChange(of: store.config.activeProvider) { _, newProvider in
+                        field = nil
                         loadProviderFields(for: newProvider)
                         testResult = nil
                     }
 
                     TextField("Base URL", text: $baseUrl)
+                        .focused($field, equals: .endpoint)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
 
                     TextField("模型 ID", text: $modelId)
+                        .focused($field, equals: .model)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
@@ -68,6 +74,7 @@ struct AiSettingsSheet: View {
                             HStack(spacing: 8) {
                                 ForEach(activeProvider.presetModels) { preset in
                                     Button(preset.label) {
+                                        field = nil
                                         modelId = preset.modelId
                                     }
                                     .font(.caption)
@@ -114,11 +121,13 @@ struct AiSettingsSheet: View {
                     }
 
                     SecureField("输入 \(activeProvider.displayName) API Key", text: $apiKeyInput)
+                        .focused($field, equals: .key)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
                     HStack {
                         Button("保存到 Keychain") {
+                            field = nil
                             aiConfigStore.saveApiKey(apiKeyInput, for: activeProvider)
                             apiKeyInput = ""
                         }
@@ -169,6 +178,7 @@ struct AiSettingsSheet: View {
                     }
                 }
             }
+            .ledgerKeyboard($field, order: [.endpoint, .model, .key])
             .navigationTitle("AI 与智能识别")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

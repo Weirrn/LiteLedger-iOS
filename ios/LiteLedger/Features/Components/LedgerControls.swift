@@ -145,3 +145,53 @@ struct MonthNavigator: View {
         )
     }
 }
+
+// 每张表单只安装一条键盘工具栏，避免列表中的输入框重复创建按钮。
+extension View {
+    func ledgerKeyboard<Field: Hashable>(
+        _ focus: FocusState<Field?>.Binding, order: [Field] = []
+    ) -> some View {
+        scrollDismissesKeyboard(.immediately)
+            .submitLabel(.done)
+            .onSubmit { focus.wrappedValue = nil }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if order.count > 1 {
+                        let index = focus.wrappedValue.flatMap { order.firstIndex(of: $0) }
+                        Button {
+                            if let index, index > 0 { focus.wrappedValue = order[index - 1] }
+                        } label: {
+                            Label("上一项", systemImage: "chevron.up")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(index == nil || index == 0)
+
+                        Button {
+                            if let index, index + 1 < order.count { focus.wrappedValue = order[index + 1] }
+                        } label: {
+                            Label("下一项", systemImage: "chevron.down")
+                        }
+                        .labelStyle(.iconOnly)
+                        .disabled(index == nil || index == order.count - 1)
+                    }
+                    Spacer()
+                    Button("收起") { focus.wrappedValue = nil }
+                        .accessibilityLabel("收起键盘")
+                        .fontWeight(.semibold)
+                }
+            }
+    }
+}
+
+struct InputWarning: View {
+    let message: String
+
+    init(_ message: String) { self.message = message }
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle")
+            .font(.footnote)
+            .foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}

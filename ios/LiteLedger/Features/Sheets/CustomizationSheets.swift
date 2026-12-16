@@ -3,6 +3,9 @@ import SwiftUI
 // MARK: - 自定义分类管理
 
 struct CustomCategoryManagementSheet: View {
+    private enum Field: Hashable { case name, emoji }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let preferences: PreferencesStore
 
@@ -17,6 +20,7 @@ struct CustomCategoryManagementSheet: View {
             List {
                 Section("新建自定义分类") {
                     TextField("分类名称（如：宠物、咖啡）", text: $name)
+                        .focused($field, equals: .name)
 
                     Picker("类型", selection: $txType) {
                         Text("支出").tag(TransactionType.expense)
@@ -25,11 +29,13 @@ struct CustomCategoryManagementSheet: View {
                     .pickerStyle(.segmented)
 
                     TextField("自定义 Emoji（留空则用下方图标）", text: $customEmoji)
+                        .focused($field, equals: .emoji)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(CategoryIconCatalog.quickEmojis, id: \.self) { emoji in
                                 Button {
+                                    field = nil
                                     customEmoji = emoji
                                 } label: {
                                     Text(emoji)
@@ -48,6 +54,7 @@ struct CustomCategoryManagementSheet: View {
                                 let isSel = customEmoji.isEmpty && selectedIconKey == opt.key
                                 Button {
                                     customEmoji = ""
+                                    field = nil
                                     selectedIconKey = opt.key
                                 } label: {
                                     Image(systemName: opt.sfSymbol)
@@ -64,6 +71,7 @@ struct CustomCategoryManagementSheet: View {
                         HStack(spacing: 10) {
                             ForEach(CategoryColorCatalog.hexOptions, id: \.self) { hex in
                                 Button {
+                                    field = nil
                                     selectedColorHex = hex
                                 } label: {
                                     Circle()
@@ -95,6 +103,7 @@ struct CustomCategoryManagementSheet: View {
                             iconKey: iconKey,
                             colorHex: selectedColorHex
                         )
+                        field = nil
                         preferences.addOrUpdateCustomCategory(def)
                         name = ""
                         customEmoji = ""
@@ -127,6 +136,7 @@ struct CustomCategoryManagementSheet: View {
                     }
                 }
             }
+            .ledgerKeyboard($field, order: [.name, .emoji])
             .navigationTitle("自定义分类")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -141,6 +151,9 @@ struct CustomCategoryManagementSheet: View {
 // MARK: - 支付方式管理
 
 struct PaymentMethodManagementSheet: View {
+    private enum Field: Hashable { case method }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let preferences: PreferencesStore
     @State private var newMethod = ""
@@ -151,10 +164,12 @@ struct PaymentMethodManagementSheet: View {
                 Section("新增支付方式") {
                     HStack {
                         TextField("例如：招行信用卡、花呗", text: $newMethod)
+                            .focused($field, equals: .method)
                         Button("添加") {
                             let clean = newMethod.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !clean.isEmpty else { return }
                             preferences.savePaymentMethods(preferences.paymentMethods + [clean])
+                            field = nil
                             newMethod = ""
                         }
                         .disabled(newMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -179,6 +194,7 @@ struct PaymentMethodManagementSheet: View {
                     }
                 }
             }
+            .ledgerKeyboard($field)
             .navigationTitle("支付方式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -196,6 +212,9 @@ struct PaymentMethodManagementSheet: View {
 // MARK: - 高频模板快记 Sheet
 
 struct QuickTemplatesSheet: View {
+    private enum Field: Hashable { case title, amount }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -221,7 +240,7 @@ struct QuickTemplatesSheet: View {
                                     timestamp: Date(),
                                     source: .template
                                 )
-                                ledgerStore.showToast("已通过模板记账：\(tpl.title) \(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents))")
+                                ledgerStore.showToast("已通过模板记账：\(tpl.title) \(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents, privacyBlur: preferences.privacyBlurEnabled))")
                                 dismiss()
                             } catch {
                                 ledgerStore.showToast(error.localizedDescription)
@@ -241,7 +260,7 @@ struct QuickTemplatesSheet: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents))
+                                Text(Formatters.formatCompactYuan(cents: tpl.defaultAmountCents, privacyBlur: preferences.privacyBlurEnabled))
                                     .font(.system(.body, design: .rounded).weight(.semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(.tint)
@@ -258,8 +277,13 @@ struct QuickTemplatesSheet: View {
 
                 Section("新增常用模板") {
                     TextField("模板名称（如：早餐）", text: $title)
+                        .focused($field, equals: .title)
                     TextField("默认金额（元）", text: $amountText)
+                        .focused($field, equals: .amount)
                         .keyboardType(.decimalPad)
+                    if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
+                        InputWarning("请输入大于零的金额，最多两位小数")
+                    }
                     Picker("分类", selection: $categoryId) {
                         ForEach(CategoryCatalog.expenseCategories(custom: preferences.customCategories)) { cat in
                             Text(cat.name).tag(cat.id)
@@ -271,7 +295,7 @@ struct QuickTemplatesSheet: View {
                         }
                     }
                     Button("添加模板") {
-                        guard let cents = Formatters.parseYuanToCents(amountText) else { return }
+                        guard let cents = LedgerAmountInput.cents(amountText) else { return }
                         let cat = CategoryCatalog.byId(categoryId, custom: preferences.customCategories)
                         let item = QuickTemplateDef(
                             id: "tpl_\(UUID().uuidString.prefix(8))",
@@ -282,13 +306,15 @@ struct QuickTemplatesSheet: View {
                             iconKey: cat.iconKey,
                             colorHex: cat.colorHex
                         )
+                        field = nil
                         preferences.quickTemplates.append(item)
                         title = ""
                         amountText = ""
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Formatters.parseYuanToCents(amountText) == nil)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || LedgerAmountInput.cents(amountText) == nil)
                 }
             }
+            .ledgerKeyboard($field, order: [.title, .amount])
             .navigationTitle("高频模板快记")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -303,6 +329,9 @@ struct QuickTemplatesSheet: View {
 // MARK: - 周期固定账单管理 Sheet
 
 struct RecurringBillsSheet: View {
+    private enum Field: Hashable { case title, amount }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -328,7 +357,7 @@ struct RecurringBillsSheet: View {
                                     Text(rule.title)
                                         .font(.headline)
                                     Spacer()
-                                    Text(Formatters.formatCompactYuan(cents: rule.amountCents))
+                                    Text(Formatters.formatCompactYuan(cents: rule.amountCents, privacyBlur: preferences.privacyBlurEnabled))
                                         .font(.system(.body, design: .rounded).weight(.semibold))
                                         .monospacedDigit()
                                 }
@@ -368,8 +397,13 @@ struct RecurringBillsSheet: View {
 
                 Section("新增周期账单") {
                     TextField("名称（如：月租房租）", text: $title)
+                        .focused($field, equals: .title)
                     TextField("金额（元）", text: $amountText)
+                        .focused($field, equals: .amount)
                         .keyboardType(.decimalPad)
+                    if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
+                        InputWarning("请输入大于零的金额，最多两位小数")
+                    }
                     Picker("分类", selection: $categoryId) {
                         ForEach(CategoryCatalog.expenseCategories(custom: preferences.customCategories)) { cat in
                             Text(cat.name).tag(cat.id)
@@ -383,8 +417,9 @@ struct RecurringBillsSheet: View {
                     Stepper("每月 \(dayOfMonth) 日入账", value: $dayOfMonth, in: 1...28)
 
                     Button("保存周期规则") {
-                        guard let cents = Formatters.parseYuanToCents(amountText) else { return }
+                        guard let cents = LedgerAmountInput.cents(amountText) else { return }
                         do {
+                            field = nil
                             try ledgerStore.upsertRecurringRule(
                                 title: title,
                                 amountCents: cents,
@@ -399,9 +434,10 @@ struct RecurringBillsSheet: View {
                             ledgerStore.showToast(error.localizedDescription)
                         }
                     }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Formatters.parseYuanToCents(amountText) == nil)
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || LedgerAmountInput.cents(amountText) == nil)
                 }
             }
+            .ledgerKeyboard($field, order: [.title, .amount])
             .navigationTitle("周期账单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

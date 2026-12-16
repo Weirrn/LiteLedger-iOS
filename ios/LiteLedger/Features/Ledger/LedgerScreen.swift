@@ -35,6 +35,7 @@ struct LedgerScreen: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var filter = TransactionSearchFilter()
+    @FocusState private var searchFocused: Bool
     @State private var showFilterSheet = false
     @State private var deleteFeedbackTrigger = false
 
@@ -61,8 +62,8 @@ struct LedgerScreen: View {
             }
         }
         let q = filter.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let minCents = Formatters.parseYuanToCents(filter.minYuan)
-        let maxCents = Formatters.parseYuanToCents(filter.maxYuan)
+        let minCents = LedgerAmountInput.cents(filter.minYuan)
+        let maxCents = LedgerAmountInput.cents(filter.maxYuan)
 
         return base.filter { tx in
             if let typeFilter = filter.typeFilter, tx.type != typeFilter { return false }
@@ -83,6 +84,8 @@ struct LedgerScreen: View {
     }
 
     var body: some View {
+        let dayGroups = self.dayGroups
+        let resultCount = dayGroups.reduce(0) { $0 + $1.transactions.count }
         List {
             if !filter.isActive {
                 Section {
@@ -93,11 +96,12 @@ struct LedgerScreen: View {
             } else {
                 Section {
                     HStack {
-                        Label("已筛选出 \(displayedTransactions.count) 笔记录", systemImage: "line.3.horizontal.decrease.circle.fill")
+                        Label("全部月份 · \(resultCount) 笔", systemImage: "line.3.horizontal.decrease.circle.fill")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.tint)
                         Spacer()
                         Button("重置筛选") {
+                            searchFocused = false
                             filter = TransactionSearchFilter()
                         }
                         .font(.subheadline)
@@ -121,6 +125,7 @@ struct LedgerScreen: View {
                         ForEach(group.transactions) { tx in
                             let cat = CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories)
                             Button {
+                                searchFocused = false
                                 onSelectTransaction(tx, false)
                             } label: {
                                 TransactionRowView(
@@ -180,7 +185,9 @@ struct LedgerScreen: View {
         .listStyle(.insetGrouped)
         .navigationTitle("明细")
         .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索商户、备注、分类、支付方式")
+        .scrollDismissesKeyboard(.immediately)
+        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索全部月份的账单")
+        .searchFocused($searchFocused)
         .toolbar {
             ToolbarItemGroup(placement: .topBarLeading) {
                 Button {
@@ -191,7 +198,10 @@ struct LedgerScreen: View {
                           systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
                 }
 
-                Button { showFilterSheet = true } label: {
+                Button {
+                    searchFocused = false
+                    showFilterSheet = true
+                } label: {
                     Label("高级筛选", systemImage: filter.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                 }
             }
@@ -205,8 +215,9 @@ struct LedgerScreen: View {
         }
         .sheet(isPresented: $showFilterSheet) {
             LedgerFilterSheet(
-                filter: $filter,
-                customCategories: preferences.customCategories
+                draft: filter,
+                customCategories: preferences.customCategories,
+                onApply: { filter = $0 }
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -336,9 +347,29 @@ struct LedgerScreen: View {
 }
 
 private struct LedgerFilterSheet: View {
+    private enum Field: Hashable { case minimum, maximum }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
-    @Binding var filter: TransactionSearchFilter
+    @State private var draft: TransactionSearchFilter
     let customCategories: [CustomCategoryDef]
+    let onApply: (TransactionSearchFilter) -> Void
+
+    init(draft: TransactionSearchFilter, customCategories: [CustomCategoryDef], onApply: @escaping (TransactionSearchFilter) -> Void) {
+        _draft = State(initialValue: draft)
+        self.customCategories = customCategories
+        self.onApply = onApply
+    }
+
+    private var rangeWarning: String? {
+        let lower = LedgerAmountInput.cents(draft.minYuan)
+        let upper = LedgerAmountInput.cents(draft.maxYuan)
+        if (!draft.minYuan.isEmpty && lower == nil) || (!draft.maxYuan.isEmpty && upper == nil) {
+            return "请留空或填写大于零的金额，最多两位小数"
+        }
+        if let lower, let upper, lower > upper { return "最低金额不能超过最高金额" }
+        return nil
+    }
 
     private var allFilterCategories: [LedgerCategory] {
         CategoryCatalog.expenseCategories(custom: customCategories) + CategoryCatalog.incomeCategories(custom: customCategories)
@@ -348,7 +379,7 @@ private struct LedgerFilterSheet: View {
         NavigationStack {
             Form {
                 Section("交易类型") {
-                    Picker("类型", selection: $filter.typeFilter) {
+                    Picker("类型", selection: $draft.typeFilter) {
                         Text("全部类型").tag(TransactionType?.none)
                         ForEach(TransactionType.allCases) { type in
                             Text(type.displayLabel).tag(TransactionType?.some(type))
@@ -357,7 +388,7 @@ private struct LedgerFilterSheet: View {
                 }
 
                 Section("分类") {
-                    Picker("分类", selection: $filter.categoryId) {
+                    Picker("分类", selection: $draft.categoryId) {
                         Text("全部分类").tag(String?.none)
                         ForEach(allFilterCategories) { cat in
                             Text(cat.name).tag(String?.some(cat.id))
@@ -367,27 +398,41 @@ private struct LedgerFilterSheet: View {
 
                 Section("金额区间（元）") {
                     HStack {
-                        TextField("最低金额", text: $filter.minYuan)
+                        TextField("最低金额", text: $draft.minYuan)
+                            .focused($field, equals: .minimum)
                             .keyboardType(.decimalPad)
                         Text("至")
                             .foregroundStyle(.secondary)
-                        TextField("最高金额", text: $filter.maxYuan)
+                        TextField("最高金额", text: $draft.maxYuan)
+                            .focused($field, equals: .maximum)
                             .keyboardType(.decimalPad)
                     }
+                    if let rangeWarning { InputWarning(rangeWarning) }
                 }
 
                 Section {
-                    Button("清空全部筛选条件", role: .destructive) {
-                        filter = TransactionSearchFilter()
-                        dismiss()
+                    Button("重置筛选") {
+                        field = nil
+                        draft = TransactionSearchFilter()
                     }
+                    .disabled(!draft.isActive)
+                } footer: {
+                    Text("筛选范围为全部月份。点“应用”后更新明细。")
                 }
             }
+            .ledgerKeyboard($field, order: [.minimum, .maximum])
             .navigationTitle("筛选账单")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("应用") {
+                        onApply(draft)
+                        dismiss()
+                    }
+                    .disabled(rangeWarning != nil)
                 }
             }
         }

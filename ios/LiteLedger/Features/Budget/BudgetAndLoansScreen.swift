@@ -102,18 +102,14 @@ struct BudgetAndLoansScreen: View {
                 loan: loan,
                 paymentMethods: preferences.paymentMethods,
                 onSubmit: { amountCents, payMethod, note, date in
-                    do {
-                        try ledgerStore.recordLoanRepayment(
-                            loanUid: loan.uid,
-                            repayCents: amountCents,
-                            timestamp: date,
-                            paymentMethod: payMethod,
-                            note: note
-                        )
-                        ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
-                    } catch {
-                        ledgerStore.showToast(error.localizedDescription)
-                    }
+                    try ledgerStore.recordLoanRepayment(
+                        loanUid: loan.uid,
+                        repayCents: amountCents,
+                        timestamp: date,
+                        paymentMethod: payMethod,
+                        note: note
+                    )
+                    ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
                 }
             )
             .presentationDetents([.medium, .large])
@@ -377,8 +373,12 @@ struct BudgetAndLoansScreen: View {
 }
 
 private struct BudgetEditSheet: View {
+    private enum Field: Hashable { case amount }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let title: String
+    @State private var confirmRemoval = false
     let currentLimitCents: Int64
     let onSave: (Int64) -> Void
 
@@ -389,19 +389,24 @@ private struct BudgetEditSheet: View {
             Form {
                 Section("月度限额（元）") {
                     TextField("输入金额，例如 4500", text: $amountText)
+                        .focused($field, equals: .amount)
                         .keyboardType(.decimalPad)
                         .font(.system(.title2, design: .rounded).weight(.semibold))
                         .monospacedDigit()
+                    if LedgerAmountInput.cents(amountText) == nil && (!amountText.isEmpty || currentLimitCents > 0) {
+                        InputWarning("请输入大于零的限额，最多两位小数")
+                    }
                 }
                 if currentLimitCents > 0 {
                     Section {
                         Button("清除该项预算", role: .destructive) {
-                            onSave(0)
-                            dismiss()
+                            field = nil
+                            confirmRemoval = true
                         }
                     }
                 }
             }
+            .ledgerKeyboard($field)
             .navigationTitle("设置「\(title)」")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -410,11 +415,19 @@ private struct BudgetEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        let cents = Formatters.parseYuanToCents(amountText) ?? 0
+                        guard let cents = LedgerAmountInput.cents(amountText) else { return }
                         onSave(cents)
                         dismiss()
                     }
+                    .disabled(LedgerAmountInput.cents(amountText) == nil)
                 }
+            }
+            .confirmationDialog("清除「\(title)」的预算？", isPresented: $confirmRemoval, titleVisibility: .visible) {
+                Button("清除预算", role: .destructive) {
+                    onSave(0)
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {}
             }
             .onAppear {
                 amountText = Formatters.centsToInputString(currentLimitCents)
@@ -424,10 +437,20 @@ private struct BudgetEditSheet: View {
 }
 
 private struct LoanRepaymentSheet: View {
+    private enum Field: Hashable { case amount, note }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     let loan: LoanSnapshot
     let paymentMethods: [String]
-    let onSubmit: (Int64, String, String, Date) -> Void
+    let onSubmit: (Int64, String, String, Date) throws -> Void
+
+    @State private var submitError: String?
+
+    private var validAmount: Int64? {
+        guard let cents = LedgerAmountInput.cents(amountText), cents <= loan.remainingCents else { return nil }
+        return cents
+    }
 
     @State private var amountText: String = ""
     @State private var paymentMethod: String = ""
@@ -439,11 +462,18 @@ private struct LoanRepaymentSheet: View {
             Form {
                 Section("剩余未结：\(Formatters.formatYuan(cents: loan.remainingCents))") {
                     TextField("本次金额（元）", text: $amountText)
+                        .focused($field, equals: .amount)
                         .keyboardType(.decimalPad)
                         .font(.system(.title3, design: .rounded).weight(.semibold))
                         .monospacedDigit()
 
+                    if !amountText.isEmpty && validAmount == nil {
+                        InputWarning("请输入大于零且不超过剩余未结的金额，最多两位小数")
+                    }
+                    if let submitError { InputWarning(submitError) }
+
                     Button("填入全部剩余金额") {
+                        field = nil
                         amountText = Formatters.centsToInputString(loan.remainingCents)
                     }
                     .font(.subheadline)
@@ -458,8 +488,10 @@ private struct LoanRepaymentSheet: View {
                     }
                     DatePicker("日期", selection: $date, displayedComponents: [.date, .hourAndMinute])
                     TextField("备注（可选）", text: $note)
+                        .focused($field, equals: .note)
                 }
             }
+            .ledgerKeyboard($field, order: [.amount, .note])
             .navigationTitle(loan.direction == .lend ? "记录收回 · \(loan.counterparty)" : "记录归还 · \(loan.counterparty)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -468,14 +500,19 @@ private struct LoanRepaymentSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("确认") {
-                        if let cents = Formatters.parseYuanToCents(amountText) {
-                            onSubmit(cents, paymentMethod, note, date)
+                        guard let cents = validAmount else { return }
+                        field = nil
+                        do {
+                            try onSubmit(cents, paymentMethod, note, date)
                             dismiss()
+                        } catch {
+                            submitError = error.localizedDescription
                         }
                     }
-                    .disabled(Formatters.parseYuanToCents(amountText) == nil)
+                    .disabled(validAmount == nil)
                 }
             }
+            .onChange(of: amountText) { _, _ in submitError = nil }
             .onAppear {
                 amountText = Formatters.centsToInputString(loan.remainingCents)
                 paymentMethod = loan.paymentMethod.isEmpty ? (paymentMethods.first ?? "") : loan.paymentMethod

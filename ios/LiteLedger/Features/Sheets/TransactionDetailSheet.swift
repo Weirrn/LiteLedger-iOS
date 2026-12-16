@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct TransactionDetailSheet: View {
+    private enum Field: Hashable { case amount, note, person, refund, refundNote }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.financeColors) private var financeColors
 
@@ -10,6 +13,8 @@ struct TransactionDetailSheet: View {
     let initialEditing: Bool
     let initialRefundMode: Bool
 
+    @State private var didPrepare = false
+    @State private var saveError: String?
     @State private var isEditing: Bool = false
     @State private var amountText: String = ""
     @State private var categoryId: String = ""
@@ -32,6 +37,11 @@ struct TransactionDetailSheet: View {
         return max(0, transaction.amountCents - refunded)
     }
 
+    private var validRefund: Int64? {
+        guard let cents = LedgerAmountInput.cents(refundAmountText), cents <= remainingRefundableCents else { return nil }
+        return cents
+    }
+
     private var editableCategories: [LedgerCategory] {
         CategoryCatalog.forType(transaction.type == .income ? .income : .expense, custom: preferences.customCategories)
     }
@@ -42,9 +52,14 @@ struct TransactionDetailSheet: View {
                 if isEditing {
                     Section("编辑账单") {
                         TextField("金额（元）", text: $amountText)
+                            .focused($field, equals: .amount)
                             .keyboardType(.decimalPad)
                             .font(.system(.title2, design: .rounded).weight(.bold))
                             .monospacedDigit()
+
+                        if LedgerAmountInput.cents(amountText) == nil {
+                            InputWarning("请输入大于零的金额，最多两位小数")
+                        }
 
                         if transaction.type == .expense || transaction.type == .income {
                             Picker("分类", selection: $categoryId) {
@@ -63,7 +78,9 @@ struct TransactionDetailSheet: View {
 
                         DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
                         TextField("商户 / 备注", text: $merchantNote)
+                            .focused($field, equals: .note)
                         TextField("往来对象（可选）", text: $counterparty)
+                            .focused($field, equals: .person)
                     }
                 } else {
                     let cat = CategoryCatalog.byId(transaction.categoryId, custom: preferences.customCategories)
@@ -125,13 +142,25 @@ struct TransactionDetailSheet: View {
                             if remainingRefundableCents > 0 {
                                 if showRefundPanel {
                                     TextField("退款金额（最多 \(Formatters.formatYuan(cents: remainingRefundableCents))）", text: $refundAmountText)
+                                        .focused($field, equals: .refund)
                                         .keyboardType(.decimalPad)
+                                    if validRefund == nil {
+                                        InputWarning("退款金额须大于零且不超过可退金额，最多两位小数")
+                                    }
                                     DatePicker("退款日期", selection: $refundDate, displayedComponents: .date)
                                     TextField("退款备注（可选）", text: $refundNote)
+                                        .focused($field, equals: .refundNote)
                                     Button("确认添加退款") {
                                         submitRefund()
                                     }
                                     .ledgerAction()
+                                    .disabled(validRefund == nil)
+                                    Button("取消退款", role: .cancel) {
+                                        field = nil
+                                        showRefundPanel = false
+                                        refundNote = ""
+                                        refundDate = Date()
+                                    }
                                 } else {
                                     Button {
                                         refundAmountText = Formatters.centsToInputString(remainingRefundableCents)
@@ -154,18 +183,21 @@ struct TransactionDetailSheet: View {
                                 try ledgerStore.deleteTransactionSafely(uid: transaction.uid, allowUndoToast: true)
                                 dismiss()
                             } catch {
-                                ledgerStore.showToast(error.localizedDescription)
+                                saveError = error.localizedDescription
                             }
                         }
                     }
                 }
             }
+            .ledgerKeyboard($field, order: isEditing ? [.amount, .note, .person] : [.refund, .refundNote])
             .navigationTitle(isEditing ? "编辑账单" : "账单详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(isEditing ? "取消" : "关闭") {
                         if isEditing && !initialEditing {
+                            field = nil
+                            resetEditFields()
                             isEditing = false
                         } else {
                             dismiss()
@@ -178,21 +210,25 @@ struct TransactionDetailSheet: View {
                             saveEdit()
                         }
                         .fontWeight(.semibold)
+                        .disabled(LedgerAmountInput.cents(amountText) == nil)
                     } else if transaction.type == .expense || transaction.type == .income || transaction.type == .refund {
                         Button("编辑") {
+                            field = nil
                             isEditing = true
                         }
                     }
                 }
             }
+            .alert("操作未完成", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: { Text(saveError ?? "") }
             .onAppear {
+                guard !didPrepare else { return }
+                didPrepare = true
                 isEditing = initialEditing
-                amountText = Formatters.centsToInputString(transaction.amountCents)
-                categoryId = transaction.categoryId
-                paymentMethod = transaction.paymentMethod
-                merchantNote = transaction.merchantNote
-                counterparty = transaction.counterparty
-                timestamp = transaction.timestamp
+                resetEditFields()
                 if initialRefundMode && transaction.type == .expense && remainingRefundableCents > 0 {
                     refundAmountText = Formatters.centsToInputString(remainingRefundableCents)
                     showRefundPanel = true
@@ -201,11 +237,18 @@ struct TransactionDetailSheet: View {
         }
     }
 
+    private func resetEditFields() {
+        amountText = Formatters.centsToInputString(transaction.amountCents)
+        categoryId = transaction.categoryId
+        paymentMethod = transaction.paymentMethod
+        merchantNote = transaction.merchantNote
+        counterparty = transaction.counterparty
+        timestamp = transaction.timestamp
+    }
+
     private func saveEdit() {
-        guard let cents = Formatters.parseYuanToCents(amountText) else {
-            ledgerStore.showToast("请输入有效金额")
-            return
-        }
+        guard let cents = LedgerAmountInput.cents(amountText) else { return }
+        field = nil
         do {
             try ledgerStore.updateTransaction(
                 uid: transaction.uid,
@@ -219,15 +262,13 @@ struct TransactionDetailSheet: View {
             ledgerStore.showToast("已更新账单")
             dismiss()
         } catch {
-            ledgerStore.showToast(error.localizedDescription)
+            saveError = error.localizedDescription
         }
     }
 
     private func submitRefund() {
-        guard let cents = Formatters.parseYuanToCents(refundAmountText) else {
-            ledgerStore.showToast("请输入有效退款金额")
-            return
-        }
+        guard let cents = validRefund else { return }
+        field = nil
         do {
             _ = try ledgerStore.recordRefund(
                 parentExpenseUid: transaction.uid,
@@ -236,10 +277,11 @@ struct TransactionDetailSheet: View {
                 note: refundNote
             )
             showRefundPanel = false
+            refundDate = Date()
             refundNote = ""
-            ledgerStore.showToast("已添加退款 \(Formatters.formatCompactYuan(cents: cents))")
+            ledgerStore.showToast("已添加退款 \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))")
         } catch {
-            ledgerStore.showToast(error.localizedDescription)
+            saveError = error.localizedDescription
         }
     }
 }

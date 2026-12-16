@@ -9,8 +9,10 @@ enum RecordEntryMode: Int, CaseIterable, Identifiable {
 }
 
 struct RecordEntrySheet: View {
+    private enum Field: Hashable { case amount, advance, advancePerson, loanPerson, note }
+    @FocusState private var field: Field?
+
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.financeColors) private var financeColors
 
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -38,16 +40,23 @@ struct RecordEntrySheet: View {
 
     @State private var saveSuccessTrigger = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    @FocusState private var isAmountFocused: Bool
+    @State private var didPrepare = false
+    @State private var confirmDiscard = false
+    @State private var saveError: String?
 
-    private var rankedCategories: [LedgerCategory] {
+    @State private var rankedCategories: [LedgerCategory] = []
+
+    // 切换收支类型时才需要重新统计分类频率，避免每次按键都遍历整个账本。
+    private func prepareCategories() {
         let customOrder = txType == .income ? preferences.incomeCategoryOrder : preferences.expenseCategoryOrder
-        return LedgerCalculator.rankCategoriesByFrequency(
+        rankedCategories = LedgerCalculator.rankCategoriesByFrequency(
             transactions: ledgerStore.transactions,
             type: txType,
             customCategories: preferences.customCategories,
             customOrderIds: customOrder
         )
+        let last = txType == .income ? preferences.lastIncomeCategoryId : preferences.lastExpenseCategoryId
+        categoryId = rankedCategories.first(where: { $0.id == last })?.id ?? rankedCategories.first?.id ?? ""
     }
 
     var body: some View {
@@ -67,9 +76,6 @@ struct RecordEntrySheet: View {
                             Text("收入").tag(TransactionType.income)
                         }
                         .pickerStyle(.segmented)
-                        .onChange(of: txType) { _, newType in
-                            categoryId = newType == .income ? preferences.lastIncomeCategoryId : preferences.lastExpenseCategoryId
-                        }
                     } else {
                         Picker("借还方向", selection: $loanDirection) {
                             ForEach(LoanDirection.allCases) { d in
@@ -86,13 +92,18 @@ struct RecordEntrySheet: View {
                             .font(.system(.title, design: .rounded).weight(.bold))
                             .foregroundStyle(.secondary)
                         TextField("0.00", text: $amountText)
+                            .focused($field, equals: .amount)
                             .keyboardType(.decimalPad)
                             .ledgerAmount()
                             .accessibilityLabel("金额，元")
-                            .focused($isAmountFocused)
                     }
                     .padding(.vertical, 12)
                     .listRowBackground(SummaryBackground())
+                    if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
+                        InputWarning("请输入大于零的金额，最多两位小数")
+                    }
+                    TextField(entryMode == .manual ? "商户或备注（可选）" : "备注（可选）", text: $merchantNote)
+                        .focused($field, equals: .note)
                 }
 
                 if entryMode == .manual {
@@ -101,6 +112,7 @@ struct RecordEntrySheet: View {
                             ForEach(rankedCategories) { cat in
                                 let isSelected = categoryId == cat.id
                                 Button {
+                                    field = nil
                                     categoryId = cat.id
                                 } label: {
                                     VStack(spacing: 5) {
@@ -136,8 +148,11 @@ struct RecordEntrySheet: View {
                             Toggle("其中包含替他人垫付", isOn: $enableAdvance)
                             if enableAdvance {
                                 TextField("垫付金额（元）", text: $advanceAmountText)
+                                    .focused($field, equals: .advance)
                                     .keyboardType(.decimalPad)
+                                if let advanceWarning { InputWarning(advanceWarning) }
                                 TextField("垫付对象（如：小王）", text: $advanceCounterparty)
+                                    .focused($field, equals: .advancePerson)
                             }
                         } footer: {
                             if enableAdvance {
@@ -148,6 +163,7 @@ struct RecordEntrySheet: View {
                 } else {
                     Section("往来对象与期限") {
                         TextField("对方姓名/称呼（必填）", text: $loanCounterparty)
+                            .focused($field, equals: .loanPerson)
                         Toggle("设置预计归还日期", isOn: $hasDueDate)
                         if hasDueDate {
                             DatePicker("预计日期", selection: $loanDueDate, displayedComponents: .date)
@@ -163,18 +179,44 @@ struct RecordEntrySheet: View {
                         }
                     }
                     DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
-                    TextField("商户或备注（可选）", text: $merchantNote)
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: entryMode) { _, _ in
+                if field != .amount { field = nil }
+            }
+            .onChange(of: txType) { _, _ in
+                field = nil
+                prepareCategories()
+            }
+            .onChange(of: enableAdvance) { _, enabled in
+                field = enabled ? .advance : nil
+            }
+            .interactiveDismissDisabled(hasDraft)
+            .confirmationDialog("放弃本次记账？", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("放弃输入", role: .destructive) { dismiss() }
+                Button("继续编辑", role: .cancel) {}
+            }
+            .alert("未能保存", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: { Text(saveError ?? "") }
             .sensoryFeedback(.selection, trigger: categoryId) { old, new in
                 old != new && !amountText.isEmpty
             }
+            .ledgerKeyboard($field, order: inputOrder)
             .navigationTitle(entryMode == .manual ? "记一笔" : "记借还")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        if hasDraft {
+                            field = nil
+                            confirmDiscard = true
+                        } else {
+                            dismiss()
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
@@ -183,32 +225,54 @@ struct RecordEntrySheet: View {
                     .fontWeight(.semibold)
                     .disabled(!canSave)
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("完成") { isAmountFocused = false }
-                }
             }
             .onAppear {
+                guard !didPrepare else { return }
+                didPrepare = true
                 entryMode = initialMode
                 timestamp = defaultDate
-                categoryId = preferences.lastExpenseCategoryId
+                prepareCategories()
                 paymentMethod = preferences.paymentMethods.first ?? "零钱"
-                isAmountFocused = true
+                field = .amount
             }
             .sensoryFeedback(.success, trigger: saveSuccessTrigger)
         }
     }
 
-    private var canSave: Bool {
-        guard Formatters.parseYuanToCents(amountText) != nil else { return false }
-        if entryMode == .loan {
-            return !loanCounterparty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var hasDraft: Bool {
+        [amountText, merchantNote, advanceAmountText, advanceCounterparty, loanCounterparty]
+            .contains { !$0.isEmpty }
+    }
+
+    private var splittingExpense: Bool {
+        entryMode == .manual && txType == .expense && enableAdvance
+    }
+
+    private var inputOrder: [Field] {
+        if entryMode == .loan { return [.amount, .note, .loanPerson] }
+        if splittingExpense { return [.amount, .note, .advance, .advancePerson] }
+        return [.amount, .note]
+    }
+
+    private var advanceWarning: String? {
+        guard splittingExpense else { return nil }
+        guard let advance = LedgerAmountInput.cents(advanceAmountText) else {
+            return "请输入有效垫付金额，最多两位小数"
         }
-        return true
+        if let amount = LedgerAmountInput.cents(amountText), advance > amount {
+            return "垫付金额不能超过本次支出"
+        }
+        return nil
+    }
+
+    private var canSave: Bool {
+        guard LedgerAmountInput.cents(amountText) != nil, advanceWarning == nil else { return false }
+        return entryMode != .loan || !loanCounterparty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func saveRecord() {
-        guard let cents = Formatters.parseYuanToCents(amountText) else { return }
+        guard canSave, let cents = LedgerAmountInput.cents(amountText) else { return }
+        field = nil
         do {
             if entryMode == .loan {
                 _ = try ledgerStore.createLoan(
@@ -222,7 +286,7 @@ struct RecordEntrySheet: View {
                 )
                 ledgerStore.showToast("已记录\(loanDirection.displayLabel)")
             } else {
-                let advCents = enableAdvance ? (Formatters.parseYuanToCents(advanceAmountText) ?? 0) : 0
+                let advCents = splittingExpense ? (LedgerAmountInput.cents(advanceAmountText) ?? 0) : 0
                 _ = try ledgerStore.saveManualTransaction(
                     type: txType,
                     amountCents: cents,
@@ -234,12 +298,12 @@ struct RecordEntrySheet: View {
                     timestamp: timestamp,
                     source: .manual
                 )
-                ledgerStore.showToast("已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents))")
+                ledgerStore.showToast("已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))")
             }
             saveSuccessTrigger.toggle()
             dismiss()
         } catch {
-            ledgerStore.showToast(error.localizedDescription)
+            saveError = error.localizedDescription
         }
     }
 }
