@@ -32,6 +32,7 @@ struct TransactionDetailSheet: View {
     // 弹窗状态
     @State private var showTagManager: Bool = false
     @State private var showFullReceiptPreview: Bool = false
+    @State private var confirmDelete: Bool = false
 
     // 退款面板
     @State private var showRefundPanel: Bool = false
@@ -64,6 +65,27 @@ struct TransactionDetailSheet: View {
         case .expense, .income, .refund:
             return false
         }
+    }
+
+    private var amountColor: Color {
+        switch transaction.type {
+        case .expense: return financeColors.expense
+        case .income: return financeColors.income
+        case .refund: return financeColors.refund
+        case .lend, .lendRepay, .borrow, .borrowRepay: return financeColors.loan
+        }
+    }
+
+    private var amountPrefixSign: String {
+        switch transaction.cashFlowDirection {
+        case .out: return "-"
+        case .in: return "+"
+        case .internal: return ""
+        }
+    }
+
+    private var totalRefundedCents: Int64 {
+        linkedRefunds.reduce(Int64(0)) { $0 + $1.amountCents }
     }
 
     var body: some View {
@@ -119,6 +141,19 @@ struct TransactionDetailSheet: View {
                 if let img = receiptImage {
                     FullScreenReceiptViewer(image: img)
                 }
+            }
+            .confirmationDialog("确定删除这条账单？", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("删除账单", role: .destructive) {
+                    do {
+                        try ledgerStore.deleteTransactionSafely(uid: transaction.uid, allowUndoToast: true)
+                        dismiss()
+                    } catch {
+                        saveError = error.localizedDescription
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后可在页面底部提示中点击撤销恢复。")
             }
             .onAppear {
                 guard !didPrepare else { return }
@@ -243,100 +278,220 @@ struct TransactionDetailSheet: View {
     @ViewBuilder
     private var detailSections: some View {
         let cat = CategoryCatalog.byId(transaction.categoryId, custom: preferences.customCategories)
+        let refundedCents = totalRefundedCents
+
+        // 1. 顶部交易凭证头卡
         Section {
-            VStack(spacing: 8) {
-                CategoryIconBadge(category: cat, size: 52)
-                Text(transaction.displayTitle(categoryName: cat.name))
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                Text(Formatters.formatYuan(cents: transaction.amountCents, privacyBlur: preferences.privacyBlurEnabled))
-                    .ledgerAmount()
-                Text("\(transaction.type.displayLabel) · \(transaction.source.displayLabel)")
-                    .font(.caption)
+            VStack(spacing: 12) {
+                CategoryIconBadge(category: cat, size: 56)
+
+                VStack(spacing: 4) {
+                    HeroAmountText(
+                        cents: transaction.amountCents,
+                        privacyBlur: preferences.privacyBlurEnabled,
+                        prefixSign: amountPrefixSign,
+                        wholeFont: .system(size: 34, weight: .bold, design: .rounded),
+                        symbolFont: .system(size: 21, weight: .semibold, design: .rounded),
+                        fractionFont: .system(size: 19, weight: .semibold, design: .rounded),
+                        color: amountColor
+                    )
+
+                    Text(transaction.displayTitle(categoryName: cat.name))
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 8)
+                }
+
+                // 类型与来源微胶囊
+                HStack(spacing: 8) {
+                    Text(transaction.type.displayLabel)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(amountColor.opacity(0.13), in: Capsule())
+                        .foregroundStyle(amountColor)
+
+                    HStack(spacing: 4) {
+                        Image(systemName: transaction.source.sfSymbol)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(transaction.source.displayLabel)
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
                     .foregroundStyle(.secondary)
+                }
+
+                // 若该支出有关联退款，展示原消费 / 已退 / 实付净额
+                if transaction.type == .expense && refundedCents > 0 {
+                    Divider()
+                        .padding(.top, 2)
+
+                    HStack(spacing: 0) {
+                        detailMiniSummaryColumn(
+                            label: "原消费",
+                            cents: transaction.amountCents,
+                            color: .secondary
+                        )
+                        detailMiniSummaryColumn(
+                            label: "已退款",
+                            cents: refundedCents,
+                            color: financeColors.refund
+                        )
+                        detailMiniSummaryColumn(
+                            label: "实付净额",
+                            cents: max(0, transaction.amountCents - refundedCents),
+                            color: .primary
+                        )
+                    }
+                }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 12)
             .listRowBackground(SummaryBackground())
         }
 
+        // 2. 结构化核心字段
         Section("账单信息") {
-            LabeledContent("分类", value: cat.name)
-            LabeledContent("时间", value: "\(Formatters.formatDateKey(date: transaction.timestamp)) \(Formatters.formatTime(date: transaction.timestamp))")
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(cat.color)
+                    .frame(width: 9, height: 9)
+                    .frame(width: 20, alignment: .center)
+                Text("分类")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                Text(cat.name)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+            }
+
+            detailInfoRow(
+                icon: "calendar",
+                title: "时间",
+                value: Formatters.formatFullDateTime(date: transaction.timestamp)
+            )
+
             if !transaction.paymentMethod.isEmpty {
-                LabeledContent("支付方式", value: transaction.paymentMethod)
+                detailInfoRow(
+                    icon: "creditcard",
+                    title: "支付方式",
+                    value: transaction.paymentMethod
+                )
             }
+
             if !transaction.merchant.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("支付对象")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(transaction.merchant)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
+                detailInfoRow(
+                    icon: "storefront",
+                    title: "支付对象",
+                    value: transaction.merchant,
+                    selectable: true
+                )
             }
-            if !transaction.merchantNote.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("备注")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(transaction.merchantNote)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
-            }
+
+            detailInfoRow(
+                icon: transaction.source.sfSymbol,
+                title: "记录来源",
+                value: transaction.source.displayLabel
+            )
+
             if isLoanRelated && !transaction.counterparty.isEmpty {
-                LabeledContent("借还对象", value: transaction.counterparty)
-            }
-            if !transaction.tags.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("标签")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    TagFlowLayout(spacing: 6) {
-                        ForEach(transaction.tags, id: \.self) { tagName in
-                            let color = preferences.tagColor(for: tagName)
-                            Text(tagName)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(color.opacity(0.14), in: Capsule())
-                                .foregroundStyle(color)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
+                detailInfoRow(
+                    icon: "person.2",
+                    title: "借还对象",
+                    value: transaction.counterparty
+                )
             }
         }
 
+        // 3. 备注与标签（按需独立呈现，保持整齐阅读感）
+        if !transaction.merchantNote.isEmpty || !transaction.tags.isEmpty {
+            Section("备注与标签") {
+                if !transaction.merchantNote.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.alignleft")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("备注")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(transaction.merchantNote)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                if !transaction.tags.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "tag")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("标签")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        TagFlowLayout(spacing: 8) {
+                            ForEach(transaction.tags, id: \.self) { tagName in
+                                TagChipView(
+                                    name: tagName,
+                                    color: preferences.tagColor(for: tagName),
+                                    compact: false
+                                )
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+
+        // 4. 票据附件
         if let img = receiptImage {
             Section("票据附件") {
                 Button {
                     showFullReceiptPreview = true
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 68, height: 68)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    HStack(spacing: 14) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 84, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                }
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(4)
+                                .background(.black.opacity(0.52), in: Circle())
+                                .padding(4)
+                        }
+
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("查看票据照片")
-                                .font(.subheadline.weight(.medium))
+                            Text("票据照片")
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text("轻点可全屏查看原图")
+                            Text("轻点全屏查看原图")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption)
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 2)
@@ -345,14 +500,19 @@ struct TransactionDetailSheet: View {
             }
         }
 
+        // 5. 售后退款（仅消费显示）
         if transaction.type == .expense {
-            Section("售后退款") {
+            Section {
                 if !linkedRefunds.isEmpty {
                     ForEach(linkedRefunds) { ref in
-                        HStack {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.uturn.backward.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(financeColors.refund)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ref.displayTitle(categoryName: "退款"))
-                                    .font(.subheadline)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
                                 Text(Formatters.formatDateKey(date: ref.timestamp))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
@@ -404,23 +564,77 @@ struct TransactionDetailSheet: View {
                         }
                     }
                 } else {
-                    Text("该笔消费已全额退款")
+                    Label("该笔消费已全额退款", systemImage: "checkmark.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(financeColors.refund)
                 }
+            } header: {
+                Text("售后退款")
             }
         }
 
+        // 6. 删除操作（带确认防误触）
         Section {
-            Button("删除该账单", role: .destructive) {
-                do {
-                    try ledgerStore.deleteTransactionSafely(uid: transaction.uid, allowUndoToast: true)
-                    dismiss()
-                } catch {
-                    saveError = error.localizedDescription
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                HStack {
+                    Spacer()
+                    Label("删除该账单", systemImage: "trash")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
                 }
             }
         }
+    }
+
+    private func detailInfoRow(
+        icon: String,
+        title: String,
+        value: String,
+        selectable: Bool = false
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20, alignment: .center)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Spacer(minLength: 12)
+            if selectable {
+                Text(value)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            } else {
+                Text(value)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
+    private func detailMiniSummaryColumn(label: String, cents: Int64, color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - 数据同步

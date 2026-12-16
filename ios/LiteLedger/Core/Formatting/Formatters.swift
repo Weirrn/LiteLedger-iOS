@@ -97,6 +97,28 @@ enum Formatters {
         return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
     }
 
+    static func formatShortDateTime(date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
+        return String(format: "%d/%d %02d:%02d", comps.month ?? 1, comps.day ?? 1, comps.hour ?? 0, comps.minute ?? 0)
+    }
+
+    static func formatFullDateTime(date: Date, calendar: Calendar = .current) -> String {
+        let df = DateFormatter()
+        df.locale = chinaLocale
+        df.calendar = calendar
+        df.dateFormat = "yyyy年M月d日 EEE HH:mm"
+        return df.string(from: date)
+    }
+
+    static func splitYuanParts(cents: Int64) -> (sign: String, whole: String, fraction: String) {
+        let sign = cents < 0 ? "-" : ""
+        let absVal = cents == Int64.min ? UInt64(Int64.max) + 1 : UInt64(abs(cents))
+        let whole = formatGroupedInteger(absVal / 100)
+        let frac = absVal % 100
+        let fraction = frac < 10 ? ".0\(frac)" : ".\(frac)"
+        return (sign, whole, fraction)
+    }
+
     static func formatDayHeader(date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let df = DateFormatter()
         df.locale = chinaLocale

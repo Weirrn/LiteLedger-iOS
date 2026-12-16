@@ -336,26 +336,44 @@ struct LedgerScreen: View {
         return list
     }
 
-    // MARK: - 紧凑型月度总览卡
+    // MARK: - 优雅月度总览卡
+
+    private var isViewingCurrentMonth: Bool {
+        let comps = Calendar.current.dateComponents([.year, .month], from: Date())
+        return comps.year == selectedYear && comps.month == selectedMonth
+    }
+
+    private var monthTransactionCount: Int {
+        ledgerStore.transactions.reduce(0) { count, tx in
+            let matchesMonth = Formatters.formatMonthKey(date: tx.timestamp) == monthKey
+            let isIncomeOrExpense = tx.type == .expense || tx.type == .income || tx.type == .refund
+            return count + ((matchesMonth && isIncomeOrExpense) ? 1 : 0)
+        }
+    }
 
     private var monthHeroCard: some View {
         let summary = self.summary
         let budgetBarColor = budgetColor(for: summary.budgetRatio)
+        let isCurrentMonth = isViewingCurrentMonth
+        let txCount = monthTransactionCount
+        let balanceColor = summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 10))
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 14) {
             MonthNavigator(year: $selectedYear, month: $selectedMonth)
+                .padding(.top, -4)
 
-            // 主指标：月度净支出
-            VStack(alignment: .leading, spacing: 2) {
+            // 1. 主视觉：月度净支出
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("月度净支出")
+                    Text(isCurrentMonth ? "本月净支出" : "月度净支出")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
+
                     if summary.refundCents > 0 {
-                        Text("已抵减退款 \(Formatters.formatCompactYuan(cents: summary.refundCents, privacyBlur: preferences.privacyBlurEnabled))")
+                        Text("含退款 -\(Formatters.formatCompactYuan(cents: summary.refundCents, privacyBlur: preferences.privacyBlurEnabled))")
                             .font(.caption2.weight(.medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -363,64 +381,134 @@ struct LedgerScreen: View {
                             .foregroundStyle(financeColors.refund)
                             .lineLimit(1)
                     }
+
+                    Spacer(minLength: 4)
+
+                    if isCurrentMonth && summary.todayExpenseCents > 0 {
+                        Text("今日 \(Formatters.formatCompactYuan(cents: summary.todayExpenseCents, privacyBlur: preferences.privacyBlurEnabled))")
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color.primary.opacity(0.05), in: Capsule())
+                            .lineLimit(1)
+                    } else if txCount > 0 {
+                        Text("\(txCount) 笔")
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color.primary.opacity(0.05), in: Capsule())
+                    }
                 }
 
-                Text(Formatters.formatYuan(cents: summary.netExpenseCents, privacyBlur: preferences.privacyBlurEnabled))
-                    .ledgerAmount()
-                    .foregroundStyle(.primary)
+                HeroAmountText(
+                    cents: summary.netExpenseCents,
+                    privacyBlur: preferences.privacyBlurEnabled,
+                    wholeFont: .system(size: 36, weight: .bold, design: .rounded),
+                    symbolFont: .system(size: 22, weight: .semibold, design: .rounded),
+                    fractionFont: .system(size: 20, weight: .semibold, design: .rounded),
+                    color: .primary
+                )
             }
 
-            // 次级指标：收入与收支差额。差额不代表银行账户余额。
+            // 2. 次级指标双子格：收入 与 收支差额（不代表银行账户余额）
             layout {
-                compactMetric("收入", cents: summary.incomeCents, color: financeColors.income)
-                compactMetric("收支差额", cents: summary.netBalanceCents,
-                              color: summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense)
+                heroSubMetricTile(
+                    title: "收入",
+                    cents: summary.incomeCents,
+                    dotColor: financeColors.income,
+                    valueColor: financeColors.income
+                )
+                heroSubMetricTile(
+                    title: "收支差额",
+                    cents: summary.netBalanceCents,
+                    dotColor: balanceColor,
+                    valueColor: balanceColor
+                )
             }
 
-            Divider()
-
-            // 预算快捷条（紧凑排布，保留舒适点击区域）
+            // 3. 内嵌预算进度卡片（轻点直达预算页）
             Button(action: onOpenBudgetTab) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        if let remaining = summary.budgetRemainingCents, summary.totalBudgetLimitCents != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let remaining = summary.budgetRemainingCents, summary.totalBudgetLimitCents != nil {
+                        HStack(alignment: .center, spacing: 6) {
                             Text(remaining < 0
-                                 ? "预算已超支 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))"
+                                 ? "预算超支 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))"
                                  : "剩余预算 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: preferences.privacyBlurEnabled))")
-                                .font(.caption.weight(.medium))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(budgetBarColor)
                                 .monospacedDigit()
                                 .lineLimit(1)
+
+                            if !preferences.privacyBlurEnabled {
+                                Text("\(Int(summary.budgetRatio * 100))%")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(budgetBarColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(budgetBarColor)
+                                    .fixedSize()
+                            }
+
                             Spacer(minLength: 4)
+
                             if let daily = summary.dailyAvailableCents {
-                                Text("日均可用 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: preferences.privacyBlurEnabled))")
-                                    .font(.caption)
+                                Text("日均 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: preferences.privacyBlurEnabled))")
+                                    .font(.caption2.weight(.medium))
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()
                                     .lineLimit(1)
                             }
-                        } else {
-                            Text("设置月度预算")
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+
+                        BudgetProgressBar(
+                            progress: summary.budgetRatio,
+                            tint: budgetBarColor,
+                            timeMarker: isCurrentMonth ? summary.timeProgressRatio : nil,
+                            height: 6.5
+                        )
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "gauge.with.dots.needle.33percent")
+                                .font(.subheadline)
+                                .foregroundStyle(.tint)
+                            Text("设置月度预算，掌握消费节奏")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
-                            Spacer()
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("去设置")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tint)
                             Image(systemName: "chevron.right")
-                                .font(.caption2)
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                         }
                     }
-
-                    if summary.totalBudgetLimitCents != nil {
-                        ProgressView(value: min(max(summary.budgetRatio, 0), 1))
-                            .tint(budgetBarColor)
-                    }
                 }
-                .padding(.vertical, 4)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+                        }
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // 快捷操作栏（清晰居中图标 + 文字）
+            // 4. 快捷操作栏
             layout {
                 Button(action: onOpenQuickRecord) {
                     HStack(spacing: 6) {
@@ -428,7 +516,7 @@ struct LedgerScreen: View {
                         Text("记一笔")
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                 }
                 .ledgerAction()
 
@@ -438,7 +526,7 @@ struct LedgerScreen: View {
                         Text("识图")
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 5)
                 }
                 .ledgerAction(prominent: false)
             }
@@ -448,19 +536,39 @@ struct LedgerScreen: View {
         }
     }
 
-    private func compactMetric(_ title: String, cents: Int64, color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func heroSubMetricTile(
+        title: String,
+        cents: Int64,
+        dotColor: Color,
+        valueColor: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
             Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
-                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                .font(.system(.headline, design: .rounded, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(color)
+                .foregroundStyle(valueColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
+                }
+        )
         .accessibilityElement(children: .combine)
     }
 

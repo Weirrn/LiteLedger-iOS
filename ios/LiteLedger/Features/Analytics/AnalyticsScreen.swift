@@ -192,7 +192,8 @@ struct AnalyticsScreen: View {
                                 tx: tx,
                                 category: cat,
                                 privacyBlur: preferences.privacyBlurEnabled,
-                                tagColor: preferences.tagColor(for:)
+                                tagColor: preferences.tagColor(for:),
+                                showDate: true
                             )
                         }
                         .buttonStyle(.plain)
@@ -233,7 +234,8 @@ struct AnalyticsScreen: View {
                                 tx: tx,
                                 category: cat,
                                 privacyBlur: preferences.privacyBlurEnabled,
-                                tagColor: preferences.tagColor(for:)
+                                tagColor: preferences.tagColor(for:),
+                                showDate: true
                             )
                         }
                         .buttonStyle(.plain)

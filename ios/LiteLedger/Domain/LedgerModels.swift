@@ -91,18 +91,29 @@ enum TransactionSource: String, Codable, Sendable {
         case .notification: return "支付通知确认"
         case .recurring: return "周期账单入账"
         case .template: return "模板快记"
-        case .import: return "备份恢复"
+        case .import: return "账单导入"
         case .manual: return "手动记账"
         }
     }
 
     var badgeLabel: String? {
         switch self {
-        case .ocr: return "AI 识图"
+        case .ocr: return "识图"
         case .notification: return "通知"
         case .recurring: return "周期"
         case .template: return "快记"
         case .manual, .import: return nil
+        }
+    }
+
+    var sfSymbol: String {
+        switch self {
+        case .ocr: return "sparkles"
+        case .notification: return "bell.fill"
+        case .recurring: return "repeat"
+        case .template: return "bolt.fill"
+        case .import: return "square.and.arrow.down"
+        case .manual: return "pencil"
         }
     }
 }

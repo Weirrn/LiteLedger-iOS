@@ -9,19 +9,125 @@ struct CategoryIconBadge: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(category.color.opacity(0.15))
+                .fill(category.color.opacity(0.14))
                 .frame(width: size, height: size)
+                .overlay {
+                    Circle()
+                        .strokeBorder(category.color.opacity(0.22), lineWidth: 0.5)
+                }
 
             if let emoji = category.customEmoji {
                 Text(emoji)
                     .font(.system(size: size * 0.48))
             } else {
                 Image(systemName: category.sfSymbol)
-                    .font(.system(size: size * 0.44, weight: .semibold))
+                    .font(.system(size: size * 0.43, weight: .semibold))
                     .foregroundStyle(category.color)
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// 金融大号金额排版（整数突出、小数微缩，严格遵循隐私模糊与等宽数字）
+struct HeroAmountText: View {
+    let cents: Int64
+    let privacyBlur: Bool
+    var prefixSign: String = ""
+    var wholeFont: Font = .system(size: 34, weight: .bold, design: .rounded)
+    var symbolFont: Font = .system(size: 22, weight: .semibold, design: .rounded)
+    var fractionFont: Font = .system(size: 20, weight: .semibold, design: .rounded)
+    var color: Color = .primary
+
+    var body: some View {
+        Group {
+            if privacyBlur {
+                Text("¥****")
+                    .font(wholeFont)
+                    .foregroundStyle(color)
+            } else {
+                let parts = Formatters.splitYuanParts(cents: cents)
+                let sign = prefixSign.isEmpty ? parts.sign : prefixSign
+                let symbolText = Text("\(sign)¥")
+                    .font(symbolFont)
+                    .foregroundStyle(color.opacity(0.82))
+                let wholeText = Text(parts.whole)
+                    .font(wholeFont)
+                    .foregroundStyle(color)
+                let fractionText = Text(parts.fraction)
+                    .font(fractionFont)
+                    .foregroundStyle(color.opacity(0.68))
+                Text("\(symbolText)\(wholeText)\(fractionText)")
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.55)
+        .allowsTightening(true)
+    }
+}
+
+/// 带可选时间进度刻度的圆润渐变进度条
+struct BudgetProgressBar: View {
+    let progress: Double
+    let tint: Color
+    var timeMarker: Double? = nil
+    var height: CGFloat = 7
+
+    private var clampedProgress: Double {
+        min(max(progress, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let fillWidth = width * clampedProgress
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(.quaternarySystemFill))
+                    .frame(height: height)
+
+                if clampedProgress > 0 {
+                    Capsule()
+                        .fill(tint.gradient)
+                        .frame(width: max(height, fillWidth), height: height)
+                }
+
+                if let marker = timeMarker, marker > 0.03, marker < 0.97 {
+                    let xOffset = width * marker - 1
+                    Capsule()
+                        .fill(Color(.label).opacity(0.42))
+                        .frame(width: 2, height: height + 4)
+                        .offset(x: xOffset)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: timeMarker != nil ? height + 4 : height)
+    }
+}
+
+/// 统一的轻量圆点标签胶囊（用于明细项与详情页）
+struct TagChipView: View {
+    let name: String
+    let color: Color
+    var compact: Bool = true
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 5) {
+            Circle()
+                .fill(color)
+                .frame(width: compact ? 5 : 6, height: compact ? 5 : 6)
+            Text(name)
+                .font(compact ? .caption2.weight(.medium) : .caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 2 : 4)
+        .background(color.opacity(0.11), in: Capsule())
+        .foregroundStyle(color)
     }
 }
 
@@ -33,6 +139,7 @@ struct TransactionRowView: View {
     let category: LedgerCategory
     let privacyBlur: Bool
     var tagColor: (String) -> Color = { _ in .accentColor }
+    var showDate: Bool = false
 
     private var amountColor: Color {
         switch tx.type {
@@ -54,125 +161,171 @@ struct TransactionRowView: View {
         return "\(prefix)\(Formatters.formatYuan(cents: tx.amountCents))"
     }
 
-    private var amountLabel: some View {
-        Text(signedAmountText)
-            .font(.system(.body, design: .rounded).weight(.semibold))
-            .monospacedDigit()
-            .foregroundStyle(amountColor)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
     private var primaryTitle: String {
         tx.displayTitle(categoryName: category.name)
     }
 
-    private var secondaryNotePreview: String? {
+    /// 仅当支付对象与备注同时存在时，备注独立占据第 2 行
+    private var independentNote: String? {
         guard !tx.merchant.isEmpty && !tx.merchantNote.isEmpty else { return nil }
         return tx.merchantNote
     }
 
-    private var metadataLineText: String {
-        var parts: [String] = [category.name]
+    /// 分类 + 支付方式组合文案（避免与主标题重复分类名）
+    private var contextText: String {
+        var parts: [String] = []
+        if primaryTitle != category.name {
+            parts.append(category.name)
+        }
         if !tx.paymentMethod.isEmpty {
             parts.append(tx.paymentMethod)
         }
-        parts.append(Formatters.formatTime(date: tx.timestamp))
         return parts.joined(separator: " · ")
     }
 
+    private var timeText: String {
+        showDate
+            ? Formatters.formatShortDateTime(date: tx.timestamp)
+            : Formatters.formatTime(date: tx.timestamp)
+    }
+
+    private var hasThirdMetaRow: Bool {
+        let demotedContext = independentNote != nil && !contextText.isEmpty
+        return demotedContext || tx.source.badgeLabel != nil || !tx.tags.isEmpty
+    }
+
+    private var visibleTagLimit: Int {
+        let hasPrefixChip = (independentNote != nil && !contextText.isEmpty) || tx.source.badgeLabel != nil
+        return hasPrefixChip ? 2 : 3
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: hasThirdMetaRow ? .top : .center, spacing: 12) {
             if !typeSize.isAccessibilitySize {
                 CategoryIconBadge(category: category, size: 40)
+                    .padding(.top, hasThirdMetaRow ? 1 : 0)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                // 1. 支付对象 / 主标题 + 固定宽附件/类型标记
-                HStack(spacing: 5) {
-                    Text(primaryTitle)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            VStack(alignment: .leading, spacing: 4) {
+                // 第 1 行：主标题 + 特殊类型微标（左） / 金额（右）
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Text(primaryTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
-                    if tx.receiptLocalPath != nil {
-                        Image(systemName: "paperclip")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
+                        if let badge = tx.type.shortBadge {
+                            Text(badge)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(amountColor.opacity(0.13), in: Capsule())
+                                .foregroundStyle(amountColor)
+                                .fixedSize()
+                        }
                     }
 
-                    if let badge = tx.type.shortBadge {
-                        Text(badge)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(amountColor.opacity(0.14), in: Capsule())
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 6)
+                        Text(signedAmountText)
+                            .font(.system(.callout, design: .rounded).weight(.semibold))
+                            .monospacedDigit()
                             .foregroundStyle(amountColor)
-                            .fixedSize()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(2)
                     }
                 }
 
-                // 2. 独立备注行（仅当支付对象与备注同时存在时显示，彻底隔离长备注挤压）
-                if let note = secondaryNotePreview {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.tail)
-                }
-
-                // 3. 稳定的元数据行（单一拼接串，绝不碎裂省略）
-                HStack(spacing: 5) {
-                    Text(metadataLineText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if let sourceBadge = tx.source.badgeLabel {
-                        Text("·")
-                            .fixedSize()
-                        Text(sourceBadge)
-                            .foregroundStyle(.tint)
-                            .fixedSize()
+                // 第 2 行：备注或分类支付方式（左） / 附件标记 + 时间（右）
+                HStack(alignment: .center, spacing: 8) {
+                    if let note = independentNote {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            .truncationMode(.tail)
+                    } else if !contextText.isEmpty {
+                        Text(contextText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                }
-                .font(.caption)
-                .foregroundStyle(secondaryNotePreview == nil ? .secondary : .tertiary)
 
-                // 4. 标签胶囊（真实标签色，单行防折行溢出）
-                if !tx.tags.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(tx.tags.prefix(3), id: \.self) { name in
-                            let color = tagColor(name)
-                            Text("#\(name)")
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 3) {
+                        if tx.receiptLocalPath != nil {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Text(timeText)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                    }
+                    .fixedSize()
+                }
+
+                // 第 3 行（按需显示）：下沉的分类支付方式 / 非手动来源微标 / 轻量圆点标签
+                if hasThirdMetaRow {
+                    HStack(spacing: 5) {
+                        if independentNote != nil && !contextText.isEmpty {
+                            Text(contextText)
                                 .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(color.opacity(0.12), in: Capsule())
-                                .foregroundStyle(color)
+                                .padding(.vertical, 2)
+                                .background(Color(.quaternarySystemFill), in: Capsule())
                         }
-                        if tx.tags.count > 3 {
-                            Text("+\(tx.tags.count - 3)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
+
+                        if let sourceBadge = tx.source.badgeLabel {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: tx.source.sfSymbol)
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text(sourceBadge)
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.10), in: Capsule())
+                            .foregroundStyle(.tint)
+                            .fixedSize()
+                        }
+
+                        if !tx.tags.isEmpty {
+                            let limit = visibleTagLimit
+                            ForEach(tx.tags.prefix(limit), id: \.self) { name in
+                                TagChipView(name: name, color: tagColor(name), compact: true)
+                            }
+                            if tx.tags.count > limit {
+                                Text("+\(tx.tags.count - limit)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.tertiary)
+                                    .fixedSize()
+                            }
                         }
                     }
                     .padding(.top, 1)
                 }
 
-                if typeSize.isAccessibilitySize { amountLabel }
+                if typeSize.isAccessibilitySize {
+                    Text(signedAmountText)
+                        .font(.system(.callout, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(amountColor)
+                        .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if !typeSize.isAccessibilitySize {
-                amountLabel
-                    .layoutPriority(2)
-            }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
 }

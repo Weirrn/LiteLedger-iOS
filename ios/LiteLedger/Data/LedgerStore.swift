@@ -471,18 +471,82 @@ final class LedgerStore {
         saveAndRefresh()
     }
 
-    func copyBudgetsFromPreviousMonth(targetYear: Int, targetMonth: Int) -> Int {
+    func previousMonthKey(forYear targetYear: Int, month targetMonth: Int) -> String? {
         let cal = Calendar.current
         guard let targetDate = cal.date(from: DateComponents(year: targetYear, month: targetMonth, day: 1)),
-              let prevDate = cal.date(byAdding: .month, value: -1, to: targetDate) else { return 0 }
-        let prevKey = Formatters.formatMonthKey(date: prevDate, calendar: cal)
-        let targetKey = Formatters.formatMonthKey(year: targetYear, month: targetMonth)
-        let prevBudgets = budgets.filter { $0.monthKey == prevKey && $0.monthlyLimitCents > 0 }
-        guard !prevBudgets.isEmpty else { return 0 }
-        for item in prevBudgets {
-            upsertBudget(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents)
+              let prevDate = cal.date(byAdding: .month, value: -1, to: targetDate) else { return nil }
+        return Formatters.formatMonthKey(date: prevDate, calendar: cal)
+    }
+
+    func previousMonthBudgets(targetYear: Int, targetMonth: Int) -> [BudgetSnapshot] {
+        guard let prevKey = previousMonthKey(forYear: targetYear, month: targetMonth) else { return [] }
+        return budgets.filter { $0.monthKey == prevKey && $0.monthlyLimitCents > 0 }
+    }
+
+    func previousMonthBudgetLimit(targetYear: Int, targetMonth: Int, categoryId: String?) -> Int64? {
+        guard let prevKey = previousMonthKey(forYear: targetYear, month: targetMonth) else { return nil }
+        return budgets.first(where: { $0.monthKey == prevKey && $0.categoryId == categoryId && $0.monthlyLimitCents > 0 })?.monthlyLimitCents
+    }
+
+    func previousMonthNetSpent(targetYear: Int, targetMonth: Int, categoryId: String?) -> Int64 {
+        guard let prevKey = previousMonthKey(forYear: targetYear, month: targetMonth) else { return 0 }
+        let cal = Calendar.current
+        let prevTxs = transactions.filter { tx in
+            guard Formatters.formatMonthKey(date: tx.timestamp, calendar: cal) == prevKey else { return false }
+            if let categoryId { return tx.categoryId == categoryId }
+            return true
         }
+        let gross = prevTxs.filter { $0.type == .expense }.reduce(Int64(0)) { $0 + $1.amountCents }
+        let refund = prevTxs.filter { $0.type == .refund }.reduce(Int64(0)) { $0 + $1.amountCents }
+        return max(0, gross - refund)
+    }
+
+    func copyBudgetsFromPreviousMonth(targetYear: Int, targetMonth: Int) -> Int {
+        let prevBudgets = previousMonthBudgets(targetYear: targetYear, targetMonth: targetMonth)
+        guard !prevBudgets.isEmpty else { return 0 }
+        let targetKey = Formatters.formatMonthKey(year: targetYear, month: targetMonth)
+        for item in prevBudgets {
+            let key = BudgetRecord.makeCompositeKey(monthKey: targetKey, categoryId: item.categoryId)
+            if let existing = fetchBudget(compositeKey: key) {
+                existing.monthlyLimitCents = item.monthlyLimitCents
+            } else {
+                modelContext.insert(BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents))
+            }
+        }
+        saveAndRefresh()
         return prevBudgets.count
+    }
+
+    func copyCategoryBudgetsFromPreviousMonth(
+        targetYear: Int,
+        targetMonth: Int,
+        overwriteExisting: Bool
+    ) -> Int {
+        let prevCategoryBudgets = previousMonthBudgets(targetYear: targetYear, targetMonth: targetMonth)
+            .filter { $0.categoryId != nil }
+        guard !prevCategoryBudgets.isEmpty else { return 0 }
+
+        let targetKey = Formatters.formatMonthKey(year: targetYear, month: targetMonth)
+        var appliedCount = 0
+        for item in prevCategoryBudgets {
+            let key = BudgetRecord.makeCompositeKey(monthKey: targetKey, categoryId: item.categoryId)
+            if let existing = fetchBudget(compositeKey: key) {
+                if overwriteExisting && existing.monthlyLimitCents != item.monthlyLimitCents {
+                    existing.monthlyLimitCents = item.monthlyLimitCents
+                    appliedCount += 1
+                } else if !overwriteExisting && existing.monthlyLimitCents <= 0 {
+                    existing.monthlyLimitCents = item.monthlyLimitCents
+                    appliedCount += 1
+                }
+            } else {
+                modelContext.insert(BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents))
+                appliedCount += 1
+            }
+        }
+        if appliedCount > 0 {
+            saveAndRefresh()
+        }
+        return appliedCount
     }
 
     // MARK: - 周期账单
