@@ -172,16 +172,18 @@ enum BillImportService {
                 let cat = CategoryCatalog.byId(mappedId, custom: customCategories)
                 return CategoryMatch(categoryId: cat.id, categoryName: cat.name, matchedByRule: true)
             }
-            let resolved = CategoryClassifier.resolveExistingCategory(
-                type: record.type,
-                aiCategory: rawCat,
-                aiSubCategory: nil,
-                merchant: record.cleanedTitle,
-                remark: record.note,
-                customCategories: customCategories
-            )
-            if resolved.matchedByRule {
-                return resolved
+            if !isGenericRecharge {
+                let resolved = CategoryClassifier.resolveExistingCategory(
+                    type: record.type,
+                    aiCategory: rawCat,
+                    aiSubCategory: nil,
+                    merchant: record.cleanedTitle,
+                    remark: record.note,
+                    customCategories: customCategories
+                )
+                if resolved.matchedByRule {
+                    return resolved
+                }
             }
         }
 
