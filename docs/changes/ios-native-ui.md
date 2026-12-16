@@ -14,4 +14,4 @@
 
 ## 当前交接
 
-2026-12-16，27e3f77 的 Actions 49731856629 在 Xcode 26.6 编译时因最高分类名推断为双重可选值失败。LedgerCalculator.swift 改为显式分支，沿用原有占位符，等待重建。
+2026-12-16，4c944cb 的 Actions 49732085333 已通过 Swift 编译，但模拟器安装 Widget 失败。ios/project.yml 改为直接引用仓库内的两份 Info.plist，避免 XcodeGen 重新生成时丢失 Widget 扩展声明、URL Scheme 和既有权限说明。未新增权限。等待重新构建。

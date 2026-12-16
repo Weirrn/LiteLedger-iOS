@@ -32,8 +32,6 @@ targets:
           - "**/*.md"
           - "Resources/Info.plist"
           - "Resources/*.entitlements"
-    info:
-      path: LiteLedger/Resources/Info.plist
     entitlements:
       path: LiteLedger/Resources/LiteLedger.entitlements
       properties:
@@ -43,6 +41,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liteledger.ios
         PRODUCT_NAME: LiteLedger
+        INFOPLIST_FILE: LiteLedger/Resources/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: 轻记
@@ -62,8 +61,6 @@ targets:
           - "*.entitlements"
       - path: LiteLedger/Core/Formatting/Formatters.swift
       - path: LiteLedger/Data/WidgetSnapshotStore.swift
-    info:
-      path: LiteLedgerWidget/Info.plist
     entitlements:
       path: LiteLedgerWidget/LiteLedgerWidget.entitlements
       properties:
@@ -73,6 +70,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.liteledger.ios.widget
         PRODUCT_NAME: LiteLedgerWidget
+        INFOPLIST_FILE: LiteLedgerWidget/Info.plist
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
 
