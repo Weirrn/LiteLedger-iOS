@@ -231,7 +231,10 @@ struct BillImportSheet: View {
                 }
                 .padding(22)
                 .frame(maxWidth: .infinity)
-                .background(SummaryBackground(), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background {
+                    SummaryBackground()
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
 
                 if let errorMessage {
                     HStack(alignment: .top, spacing: 10) {
@@ -490,7 +493,10 @@ struct BillImportSheet: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SummaryBackground(), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background {
+            SummaryBackground()
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
     }
 
     private func summaryMetric(title: String, value: String, color: Color) -> some View {
