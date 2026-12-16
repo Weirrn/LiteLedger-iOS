@@ -144,14 +144,19 @@ enum BillImportService {
         }
 
         // 2. 尝试既有分类器（先看商户/备注词典 + 自定义分类）
-        let classifierMatch = CategoryClassifier.classify(
-            type: record.type,
-            merchant: record.cleanedTitle,
-            contextText: "\(record.rawMerchant) \(record.note)",
-            customCategories: customCategories
-        )
-        if classifierMatch.matchedByRule {
-            return classifierMatch
+        // 避免泛“充值”（如“随用随充充值”）被娱乐词典中的“充值”误判为娱乐
+        let isGenericRecharge = context.contains("充值")
+            && !["游戏", "王者", "原神", "steam", "点券", "vip", "会员", "视频", "音乐", "话费", "电费", "水费", "燃气"].contains(where: { context.contains($0) })
+        if !isGenericRecharge {
+            let classifierMatch = CategoryClassifier.classify(
+                type: record.type,
+                merchant: record.cleanedTitle,
+                contextText: "\(record.rawMerchant) \(record.note)",
+                customCategories: customCategories
+            )
+            if classifierMatch.matchedByRule {
+                return classifierMatch
+            }
         }
 
         // 3. 补充日常购物关键词
