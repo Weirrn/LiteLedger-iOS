@@ -14,4 +14,4 @@
 
 ## 当前交接
 
-2026-12-16，基线 4d312b0。未提交改动位于 ios/LiteLedger/App、Features（含新增 Components/LedgerControls.swift）、.github/workflows/ios-build.yml、ios/README.md、docs/development.md 和本记录。已有初始化文档和独立目录 IOS-LiteLedger 保留。临时解析器在 .work/swift-check/，不提交。Windows 无 Xcode，以上静态检查未覆盖 SwiftUI 类型检查、链接和实际渲染。下一步按未勾选项验收。
+2026-12-16，27e3f77 的 Actions 49731856629 在 Xcode 26.6 编译时因最高分类名推断为双重可选值失败。LedgerCalculator.swift 改为显式分支，沿用原有占位符，等待重建。

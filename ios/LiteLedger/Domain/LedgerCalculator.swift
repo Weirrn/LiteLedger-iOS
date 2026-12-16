@@ -496,7 +496,12 @@ enum LedgerCalculator {
 
         let topTransactions = Array(primaryTxs.sorted { $0.amountCents > $1.amountCents }.prefix(3))
         let maxSingleCents = topTransactions.first?.amountCents ?? 0
-        let topCategoryName = breakdown.first(where: { $0.netCents > 0 })?.category.name ?? "--"
+        let topCategoryName: String
+        if let top = breakdown.first(where: { $0.netCents > 0 }) {
+            topCategoryName = top.category.name
+        } else {
+            topCategoryName = "--"
+        }
 
         let merchantGroups = Dictionary(grouping: primaryTxs.filter { !$0.merchantNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             $0.merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
