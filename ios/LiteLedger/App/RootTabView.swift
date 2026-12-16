@@ -37,6 +37,7 @@ struct RootTabView: View {
     let themeStore: ThemeStore
     let aiConfigStore: AiConfigStore
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: AppTab = .ledger
     @State private var budgetSubTab: BudgetSubTab = .budget
     @State private var selectedYear: Int = Calendar.current.component(.year, from: Date())
@@ -45,9 +46,9 @@ struct RootTabView: View {
     private let router = AppNavigationRouter.shared
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            TabView(selection: $selectedTab) {
-                NavigationStack {
+        TabView(selection: $selectedTab) {
+            Tab("明细", systemImage: "list.bullet.rectangle", value: AppTab.ledger) {
+                navigation {
                     LedgerScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
@@ -70,10 +71,10 @@ struct RootTabView: View {
                         }
                     )
                 }
-                .tabItem { Label("明细", systemImage: "list.bullet.rectangle.portrait") }
-                .tag(AppTab.ledger)
+            }
 
-                NavigationStack {
+            Tab("预算", systemImage: "wallet.bifold", value: AppTab.budget) {
+                navigation {
                     BudgetAndLoansScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
@@ -84,10 +85,10 @@ struct RootTabView: View {
                         onOpenQuickRecord: { activeSheet = .record(.manual) }
                     )
                 }
-                .tabItem { Label("预算", systemImage: "wallet.bifold") }
-                .tag(AppTab.budget)
+            }
 
-                NavigationStack {
+            Tab("统计", systemImage: "chart.bar", value: AppTab.analytics) {
+                navigation {
                     AnalyticsScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
@@ -96,10 +97,10 @@ struct RootTabView: View {
                         }
                     )
                 }
-                .tabItem { Label("统计", systemImage: "chart.bar.xaxis") }
-                .tag(AppTab.analytics)
+            }
 
-                NavigationStack {
+            Tab("设置", systemImage: "gearshape", value: AppTab.settings) {
+                navigation {
                     SettingsScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
@@ -111,35 +112,17 @@ struct RootTabView: View {
                         onOpenRecurring: { activeSheet = .recurring }
                     )
                 }
-                .tabItem { Label("设置", systemImage: "gearshape") }
-                .tag(AppTab.settings)
-            }
-
-            if let toast = ledgerStore.toastMessage {
-                UndoToastOverlay(
-                    toast: toast,
-                    onUndo: { snap in
-                        ledgerStore.restoreDeletedTransaction(snap)
-                    },
-                    onDismiss: {
-                        withAnimation(.snappy) {
-                            ledgerStore.toastMessage = nil
-                        }
-                    }
-                )
-                .padding(.bottom, 54)
-                .task(id: toast.id) {
-                    try? await Task.sleep(for: .seconds(toast.undoSnapshot != nil ? 4.5 : 2.5))
-                    if ledgerStore.toastMessage?.id == toast.id {
-                        withAnimation(.snappy) {
-                            ledgerStore.toastMessage = nil
-                        }
-                    }
-                }
             }
         }
+        .ledgerTabBehavior(reduceMotion: reduceMotion)
         .sheet(item: $activeSheet) { sheet in
             sheetView(for: sheet)
+        }
+        .task(id: ledgerStore.toastMessage?.id) {
+            guard let toast = ledgerStore.toastMessage else { return }
+            try? await Task.sleep(for: .seconds(toast.undoSnapshot != nil ? 4.5 : 2.5))
+            guard !Task.isCancelled, ledgerStore.toastMessage?.id == toast.id else { return }
+            ledgerStore.toastMessage = nil
         }
         .onOpenURL { url in
             handleDeepLink(url)
@@ -153,6 +136,22 @@ struct RootTabView: View {
             if let route = router.consume() {
                 applyRoute(route)
             }
+        }
+    }
+
+    private func navigation<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        NavigationStack {
+            content()
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let toast = ledgerStore.toastMessage {
+                        UndoToastOverlay(
+                            toast: toast,
+                            onUndo: { ledgerStore.restoreDeletedTransaction($0) },
+                            onDismiss: { ledgerStore.toastMessage = nil }
+                        )
+                    }
+                }
+                .animation(reduceMotion ? nil : .snappy, value: ledgerStore.toastMessage?.id)
         }
     }
 

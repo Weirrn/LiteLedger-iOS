@@ -14,15 +14,18 @@ on:
 jobs:
   build-and-test:
     name: Build, Test & Package Unsigned IPA
-    runs-on: macos-15-intel
+    runs-on: macos-26
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Select Latest Xcode
+      - name: Verify iOS SDK
         run: |
           xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK $SDK"
+          test "${SDK%%.*}" -ge 26
           xcrun simctl list devices available iPhone
 
       - name: Install XcodeGen
@@ -54,17 +57,12 @@ jobs:
                   for d in items:
                       if d.get("isAvailable") and "iPhone" in d.get("name", ""):
                           devices.append((runtime, d["name"], d["udid"]))
-          devices.sort(reverse=True)
+          devices.sort(key=lambda row: (row[1] == "iPhone 17", row[0], row[1]), reverse=True)
           print(devices[0][2] if devices else "")
           ')
           echo "Using Simulator UDID: $SIM_ID"
           if [ -n "$SIM_ID" ]; then
             xcodebuild test \
-              -project LiteLedger.xcodeproj \
-              -scheme LiteLedger \
-              -destination "platform=iOS Simulator,id=$SIM_ID" \
-              CODE_SIGNING_ALLOWED=NO \
-              | xcpretty || xcodebuild test \
               -project LiteLedger.xcodeproj \
               -scheme LiteLedger \
               -destination "platform=iOS Simulator,id=$SIM_ID" \

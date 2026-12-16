@@ -8,6 +8,7 @@ struct AnalyticsScreen: View {
     let preferences: PreferencesStore
     let onSelectTransaction: (TransactionSnapshot) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period: AnalyticsPeriod = .month
     @State private var txType: TransactionType = .expense
     @State private var offset: Int = 0
@@ -27,8 +28,8 @@ struct AnalyticsScreen: View {
     }
 
     var body: some View {
+        let snapshot = self.snapshot
         List {
-            // 控制条：周期 + 收支切换 + 翻页
             Section {
                 Picker("统计周期", selection: $period) {
                     ForEach(AnalyticsPeriod.allCases) { p in
@@ -37,59 +38,28 @@ struct AnalyticsScreen: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: period) { _, _ in offset = 0 }
-
-                HStack {
-                    Picker("收支口径", selection: $txType) {
-                        Text("净支出").tag(TransactionType.expense)
-                        Text("收入").tag(TransactionType.income)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 160)
-
-                    Spacer()
-
-                    HStack(spacing: 12) {
-                        Button { offset -= 1 } label: {
-                            Image(systemName: "chevron.left.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-
-                        Text(snapshot.periodTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-
-                        Button { offset += 1 } label: {
-                            Image(systemName: "chevron.right.circle.fill")
-                                .foregroundStyle(offset >= 0 ? Color.secondary.opacity(0.3) : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(offset >= 0)
-                    }
-                }
             }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
 
-            // 概览指标卡片
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(Formatters.formatYuan(cents: snapshot.totalDisplayCents, privacyBlur: preferences.privacyBlurEnabled))
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(accentSemanticColor)
+                    PeriodNavigator(title: snapshot.periodTitle, atPresent: offset == 0,
+                                    canAdvance: offset < 0, step: { offset += $0 }, reset: { offset = 0 })
 
-                        Spacer()
-
-                        if let deltaText = snapshot.comparisonLabel {
-                            Text(deltaText)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-                        }
+                    Text(txType == .expense ? "净支出" : "收入")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text(Formatters.formatYuan(cents: snapshot.totalDisplayCents, privacyBlur: preferences.privacyBlurEnabled))
+                        .ledgerAmount()
+                        .foregroundStyle(accentSemanticColor)
+                    if let deltaText = snapshot.comparisonLabel {
+                        Text(deltaText).font(.subheadline).foregroundStyle(.secondary)
                     }
 
-                    HStack(spacing: 16) {
+                    Divider()
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading),
+                                             count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 14) {
                         metricItem(title: snapshot.averageLabel, value: Formatters.formatCompactYuan(cents: snapshot.averageCents, privacyBlur: preferences.privacyBlurEnabled))
                         metricItem(title: "笔数", value: "\(snapshot.transactionCount) 笔")
                         metricItem(title: "最高分类", value: snapshot.topCategoryName)
@@ -98,12 +68,15 @@ struct AnalyticsScreen: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.bottom, 8)
+                .listRowBackground(SummaryBackground())
             }
 
             // 趋势图（Swift Charts）
             Section(snapshot.isLineChartPreferred ? "年度月度趋势" : "趋势分布") {
-                if snapshot.buckets.allSatisfy({ $0.amountCents == 0 }) {
+                if preferences.privacyBlurEnabled {
+                    Label("金额已隐藏", systemImage: "eye.slash").foregroundStyle(.secondary)
+                } else if snapshot.buckets.allSatisfy({ $0.amountCents == 0 }) {
                     ContentUnavailableView("该周期暂无趋势数据", systemImage: "chart.bar")
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -156,17 +129,26 @@ struct AnalyticsScreen: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
-                    Chart(positiveBreakdown) { item in
-                        SectorMark(
-                            angle: .value("金额", Double(item.netCents) / 100.0),
-                            innerRadius: .ratio(0.62),
-                            angularInset: 1.5
-                        )
-                        .cornerRadius(4)
-                        .foregroundStyle(item.category.color)
+                    if !preferences.privacyBlurEnabled {
+                        Chart(positiveBreakdown) { item in
+                            SectorMark(
+                                angle: .value("金额", Double(item.netCents) / 100.0),
+                                innerRadius: .ratio(0.62),
+                                angularInset: 1.5
+                            )
+                            .cornerRadius(4)
+                            .foregroundStyle(item.category.color)
+                        }
+                        .frame(height: 180)
+                        .padding(.vertical, 8)
+                        .overlay {
+                            VStack(spacing: 2) {
+                                Text("分类").font(.caption).foregroundStyle(.secondary)
+                                Text("\(positiveBreakdown.count) 项").font(.headline)
+                            }
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        }
                     }
-                    .frame(height: 180)
-                    .padding(.vertical, 8)
 
                     ForEach(snapshot.categoryBreakdown) { item in
                         HStack(spacing: 10) {
@@ -252,18 +234,34 @@ struct AnalyticsScreen: View {
         .listStyle(.insetGrouped)
         .navigationTitle("统计")
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("收支口径", selection: $txType) {
+                        Text("净支出").tag(TransactionType.expense)
+                        Text("收入").tag(TransactionType.income)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(txType == .expense ? "净支出" : "收入")
+                        Image(systemName: "chevron.down").font(.caption)
+                    }
+                }
+            }
+        }
     }
 
     private func metricItem(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
             Text(value)
-                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .font(.system(.body, design: .rounded).weight(.semibold))
                 .monospacedDigit()
-                .lineLimit(1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.75)
         }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -11,6 +11,7 @@ struct ReceiptScanSheet: View {
     let aiConfigStore: AiConfigStore
     let onOpenAiSettings: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var previewImage: UIImage?
     @State private var previewImageData: Data?
@@ -33,24 +34,30 @@ struct ReceiptScanSheet: View {
             List {
                 // 选图 / 拍照 / 示例票据入口
                 Section {
-                    HStack(spacing: 12) {
+                    let layout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
                         PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            Label("相册选图", systemImage: "photo.on.rectangle.angled")
+                            Label("选图", systemImage: "photo.on.rectangle.angled")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .ledgerAction()
 
                         if UIImagePickerController.isSourceTypeAvailable(.camera) {
                             Button {
                                 showCamera = true
                             } label: {
-                                Label("拍照识图", systemImage: "camera")
+                                Label("拍照", systemImage: "camera")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .ledgerAction(prominent: false)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .controlSize(.large)
+                    .groupedLedgerActions()
+                    .padding(.vertical, 8)
+                    .listRowBackground(SummaryBackground())
 
                     HStack {
                         Image(systemName: "cpu")
@@ -235,11 +242,11 @@ struct ReceiptScanSheet: View {
                             Button {
                                 saveSelectedDrafts()
                             } label: {
-                                Text("确认写入账本（\(selectedCount) 笔）")
+                                Text("保存到明细（\(selectedCount) 笔）")
                                     .font(.headline)
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .ledgerAction()
                             .disabled(selectedCount == 0)
                         }
                     }

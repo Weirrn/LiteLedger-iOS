@@ -33,6 +33,7 @@ struct LedgerScreen: View {
     let onSelectTransaction: (TransactionSnapshot, Bool) -> Void
     let onRequestRefund: (TransactionSnapshot) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var filter = TransactionSearchFilter()
     @State private var showFilterSheet = false
     @State private var deleteFeedbackTrigger = false
@@ -86,8 +87,9 @@ struct LedgerScreen: View {
             if !filter.isActive {
                 Section {
                     monthHeroCard
+                        .listRowBackground(SummaryBackground())
                 }
-                .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 18, trailing: 20))
             } else {
                 Section {
                     HStack {
@@ -108,12 +110,7 @@ struct LedgerScreen: View {
                     ContentUnavailableView {
                         Label(filter.isActive ? "没有匹配的账单" : "本月暂无账单", systemImage: filter.isActive ? "magnifyingglass" : "tray")
                     } description: {
-                        Text(filter.isActive ? "试试调整关键词或筛选条件" : "轻点右上角「+」记一笔，或使用识图与模板快速记账")
-                    } actions: {
-                        if !filter.isActive {
-                            Button("记一笔", action: onOpenQuickRecord)
-                                .buttonStyle(.borderedProminent)
-                        }
+                        Text(filter.isActive ? "试试调整关键词或筛选条件" : "记下第一笔收支，或从相册导入账单")
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 20)
@@ -185,34 +182,26 @@ struct LedgerScreen: View {
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索商户、备注、分类、支付方式")
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 12) {
-                    Button {
-                        preferences.privacyBlurEnabled.toggle()
-                        ledgerStore.syncWidgetSnapshot()
-                    } label: {
-                        Image(systemName: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
-                    }
-                    .accessibilityLabel(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额")
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button {
+                    preferences.privacyBlurEnabled.toggle()
+                    ledgerStore.syncWidgetSnapshot()
+                } label: {
+                    Label(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额",
+                          systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
+                }
 
-                    Button {
-                        showFilterSheet = true
-                    } label: {
-                        Image(systemName: filter.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                    }
-                    .accessibilityLabel("高级筛选")
+                Button { showFilterSheet = true } label: {
+                    Label("高级筛选", systemImage: filter.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                 }
             }
-
-            ToolbarItem(placement: .topBarTrailing) {
-                QuickRecordToolbarMenu(
-                    onQuickRecord: onOpenQuickRecord,
-                    onScanReceipt: onOpenScanReceipt,
-                    onOpenTemplates: onOpenTemplates,
-                    onRecordLoan: onOpenLoanRecord,
-                    onOpenRecurring: onOpenRecurring
-                )
-            }
+            QuickRecordToolbarMenu(
+                onQuickRecord: onOpenQuickRecord,
+                onScanReceipt: onOpenScanReceipt,
+                onOpenTemplates: onOpenTemplates,
+                onRecordLoan: onOpenLoanRecord,
+                onOpenRecurring: onOpenRecurring
+            )
         }
         .sheet(isPresented: $showFilterSheet) {
             LedgerFilterSheet(
@@ -226,35 +215,18 @@ struct LedgerScreen: View {
     }
 
     private var monthHeroCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 月份切换条
-            HStack {
-                Button { shiftMonth(-1) } label: {
-                    Image(systemName: "chevron.left.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Text(Formatters.formatMonthTitle(year: selectedYear, month: selectedMonth))
-                    .font(.headline)
-
-                Spacer()
-
-                Button { shiftMonth(1) } label: {
-                    Image(systemName: "chevron.right.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
+        let summary = self.summary
+        let budgetBarColor = budgetColor(for: summary.budgetRatio)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return VStack(alignment: .leading, spacing: 12) {
+            MonthNavigator(year: $selectedYear, month: $selectedMonth)
 
             // 本月净支出大字
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("本月净支出")
+                    Text("月度净支出")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if summary.refundCents > 0 {
@@ -268,49 +240,17 @@ struct LedgerScreen: View {
                 }
 
                 Text(Formatters.formatYuan(cents: summary.netExpenseCents, privacyBlur: preferences.privacyBlurEnabled))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
+                    .ledgerAmount()
                     .foregroundStyle(.primary)
             }
 
-            // 收入与结余
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("本月收入")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(Formatters.formatCompactYuan(cents: summary.incomeCents, privacyBlur: preferences.privacyBlurEnabled))
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(financeColors.income)
-                }
-
-                Divider().frame(height: 26)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("月度结余")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(Formatters.formatCompactYuan(cents: summary.netBalanceCents, privacyBlur: preferences.privacyBlurEnabled))
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense)
-                }
-
-                Spacer()
-
-                Button {
-                    onOpenScanReceipt()
-                } label: {
-                    Label("识图", systemImage: "doc.text.viewfinder")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.tint.opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
+            layout {
+                metric("收入", cents: summary.incomeCents, color: financeColors.income)
+                metric("结余", cents: summary.netBalanceCents,
+                       color: summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense)
             }
+
+            Divider()
 
             // 预算进度快捷条
             Button(action: onOpenBudgetTab) {
@@ -329,7 +269,7 @@ struct LedgerScreen: View {
                                     .monospacedDigit()
                             }
                         } else {
-                            Text("暂未设置本月预算，轻点前往设置")
+                            Text("设置月度预算")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -344,26 +284,45 @@ struct LedgerScreen: View {
                             .tint(budgetBarColor)
                     }
                 }
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            layout {
+                Button(action: onOpenQuickRecord) {
+                    Label("记一笔", systemImage: "plus").frame(maxWidth: .infinity)
+                }
+                .ledgerAction()
+                Button(action: onOpenScanReceipt) {
+                    Label("识图", systemImage: "doc.viewfinder").frame(maxWidth: .infinity)
+                }
+                .ledgerAction(prominent: false)
+            }
+            .font(.headline)
+            .controlSize(.large)
+            .groupedLedgerActions()
         }
     }
 
-    private var budgetBarColor: Color {
-        if summary.budgetRatio >= 1.0 { return financeColors.budgetExceeded }
-        if summary.budgetRatio >= 0.8 { return financeColors.budgetWarning }
-        return financeColors.budgetHealthy
+    private func metric(_ title: String, cents: Int64, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
+                .font(.system(.title3, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    private func shiftMonth(_ delta: Int) {
-        let cal = Calendar.current
-        guard let current = cal.date(from: DateComponents(year: selectedYear, month: selectedMonth, day: 1)),
-              let next = cal.date(byAdding: .month, value: delta, to: current) else { return }
-        let comps = cal.dateComponents([.year, .month], from: next)
-        selectedYear = comps.year ?? selectedYear
-        selectedMonth = comps.month ?? selectedMonth
+    private func budgetColor(for ratio: Double) -> Color {
+        if ratio >= 1.0 { return financeColors.budgetExceeded }
+        if ratio >= 0.8 { return financeColors.budgetWarning }
+        return financeColors.budgetHealthy
     }
 
     private func deleteTransaction(_ tx: TransactionSnapshot) {

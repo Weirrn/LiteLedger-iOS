@@ -37,6 +37,7 @@ struct RecordEntrySheet: View {
     @State private var loanDueDate: Date = Calendar.current.date(byAdding: .day, value: 14, to: Date()) ?? Date()
 
     @State private var saveSuccessTrigger = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var isAmountFocused: Bool
 
     private var rankedCategories: [LedgerCategory] {
@@ -79,23 +80,24 @@ struct RecordEntrySheet: View {
                     }
                 }
 
-                Section("金额（元）") {
+                Section {
                     HStack(spacing: 6) {
                         Text("¥")
                             .font(.system(.title, design: .rounded).weight(.bold))
                             .foregroundStyle(.secondary)
                         TextField("0.00", text: $amountText)
                             .keyboardType(.decimalPad)
-                            .font(.system(size: 32, weight: .bold, design: .rounded))
-                            .monospacedDigit()
+                            .ledgerAmount()
+                            .accessibilityLabel("金额，元")
                             .focused($isAmountFocused)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 12)
+                    .listRowBackground(SummaryBackground())
                 }
 
                 if entryMode == .manual {
                     Section("选择分类") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 12) {
                             ForEach(rankedCategories) { cat in
                                 let isSelected = categoryId == cat.id
                                 Button {
@@ -103,21 +105,27 @@ struct RecordEntrySheet: View {
                                 } label: {
                                     VStack(spacing: 5) {
                                         CategoryIconBadge(category: cat, size: 40)
-                                            .overlay {
+                                            .overlay(alignment: .bottomTrailing) {
                                                 if isSelected {
-                                                    Circle().strokeBorder(cat.color, lineWidth: 2.5)
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .symbolRenderingMode(.palette)
+                                                        .foregroundStyle(Color(.systemBackground), Color.primary)
+                                                        .font(.body)
+                                                        .accessibilityHidden(true)
                                                 }
                                             }
                                         Text(cat.name)
-                                            .font(.caption2.weight(isSelected ? .semibold : .regular))
+                                            .font(.caption.weight(isSelected ? .semibold : .regular))
                                             .foregroundStyle(isSelected ? .primary : .secondary)
-                                            .lineLimit(1)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.center)
                                     }
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 4)
-                                    .background(isSelected ? cat.color.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
                         }
                         .padding(.vertical, 4)
@@ -157,6 +165,10 @@ struct RecordEntrySheet: View {
                     DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
                     TextField("商户或备注（可选）", text: $merchantNote)
                 }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .sensoryFeedback(.selection, trigger: categoryId) { old, new in
+                old != new && !amountText.isEmpty
             }
             .navigationTitle(entryMode == .manual ? "记一笔" : "记借还")
             .navigationBarTitleDisplayMode(.inline)

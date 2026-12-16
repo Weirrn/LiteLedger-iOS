@@ -72,15 +72,15 @@ struct TransactionDetailSheet: View {
                             CategoryIconBadge(category: cat, size: 52)
                             Text(transaction.merchantNote.isEmpty ? cat.name : transaction.merchantNote)
                                 .font(.headline)
-                            Text(Formatters.formatYuan(cents: transaction.amountCents))
-                                .font(.system(size: 34, weight: .bold, design: .rounded))
-                                .monospacedDigit()
+                            Text(Formatters.formatYuan(cents: transaction.amountCents, privacyBlur: preferences.privacyBlurEnabled))
+                                .ledgerAmount()
                             Text("\(transaction.type.displayLabel) · \(transaction.source.displayLabel)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
+                        .listRowBackground(SummaryBackground())
                     }
 
                     Section("账单信息") {
@@ -107,7 +107,7 @@ struct TransactionDetailSheet: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         Spacer()
-                                        Text("+\(Formatters.formatYuan(cents: ref.amountCents))")
+                                        Text("+\(Formatters.formatYuan(cents: ref.amountCents, privacyBlur: preferences.privacyBlurEnabled))")
                                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
                                             .monospacedDigit()
                                             .foregroundStyle(financeColors.refund)
@@ -131,7 +131,7 @@ struct TransactionDetailSheet: View {
                                     Button("确认添加退款") {
                                         submitRefund()
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .ledgerAction()
                                 } else {
                                     Button {
                                         refundAmountText = Formatters.centsToInputString(remainingRefundableCents)

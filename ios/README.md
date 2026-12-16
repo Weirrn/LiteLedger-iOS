@@ -12,14 +12,17 @@
 ## 无 Mac 云端编译与安装到 iPhone 17（Windows 工作流）
 
 1. 将代码推送到 GitHub 仓库，`.github/workflows/ios-build.yml` 会自动触发（或在 GitHub Actions 页面点击 **Run workflow** 手动触发）。
-2. Workflow 在 `macos-latest` 上自动执行：
+2. Workflow 在 `macos-26` 上自动执行：
    - 安装 `xcodegen` 并根据 `ios/project.yml` 生成 `LiteLedger.xcodeproj`
-   - 在 iOS 模拟器上运行 `LiteLedgerTests` 单元测试
+   - 优先在 iPhone 17 模拟器上运行 `LiteLedgerTests` 单元测试；无可用模拟器时只编译测试目标
    - 编译真机 Release 无签名产物并打包 `LiteLedger-unsigned.ipa`
 3. 在 GitHub Actions 运行完成后，下载 Artifact `LiteLedger-iOS-unsigned-ipa` 并解压出 `LiteLedger-unsigned.ipa`。
 4. 在 Windows 上使用 **Sideloadly** 或 **AltStore** 连接 iPhone 17，登录 Apple ID 重签名安装即可（主 App + Widget 共占 2 个免费 App ID，不超个人账号 3 个配额）。
 
 ## 本地 Mac 打开方式
+
+使用 Xcode 26 或更新版本和 iOS 26 或更新的 SDK。iOS 26 起使用系统液态玻璃，iOS 18 保留原生按钮和材质回退。
+
 ```bash
 cd ios
 brew install xcodegen

@@ -76,8 +76,7 @@ struct BudgetAndLoansScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 if subTab == .budget {
                     Button(action: onOpenQuickRecord) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
+                        Label("记一笔", systemImage: "plus")
                     }
                 } else {
                     Button(action: onOpenNewLoan) {
@@ -95,7 +94,7 @@ struct BudgetAndLoansScreen: View {
                     ledgerStore.showToast(newCents > 0 ? "已更新「\(item.title)」预算" : "已清除「\(item.title)」预算")
                 }
             )
-            .presentationDetents([.height(290)])
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $repayingLoan) { loan in
@@ -117,7 +116,7 @@ struct BudgetAndLoansScreen: View {
                     }
                 }
             )
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
     }
@@ -126,21 +125,10 @@ struct BudgetAndLoansScreen: View {
 
     @ViewBuilder
     private var budgetSections: some View {
+        let insights = self.insights
+        let progressItems = self.progressItems
         Section {
-            HStack {
-                Button { shiftMonth(-1) } label: {
-                    Image(systemName: "chevron.left.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text(Formatters.formatMonthTitle(year: selectedYear, month: selectedMonth))
-                    .font(.headline)
-                Spacer()
-                Button { shiftMonth(1) } label: {
-                    Image(systemName: "chevron.right.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
+            MonthNavigator(year: $selectedYear, month: $selectedMonth)
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -155,7 +143,7 @@ struct BudgetAndLoansScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text(insights.paceSummaryText)
+                Text(preferences.privacyBlurEnabled ? "已隐藏预算金额" : insights.paceSummaryText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -169,6 +157,7 @@ struct BudgetAndLoansScreen: View {
                     .font(.subheadline)
             }
         }
+        .listRowBackground(SummaryBackground())
 
         if let totalItem = progressItems.first {
             Section("月度总预算") {
@@ -194,9 +183,14 @@ struct BudgetAndLoansScreen: View {
                     if let catId = item.categoryId {
                         CategoryIconBadge(category: CategoryCatalog.byId(catId, custom: preferences.customCategories), size: 32)
                     } else {
-                        Image(systemName: "chart.pie.fill")
-                            .font(.title3)
-                            .foregroundStyle(barColor)
+                        Gauge(value: min(max(item.ratio, 0), 1)) {
+                            Text("预算使用进度")
+                        } currentValueLabel: {
+                            Image(systemName: item.isExceeded ? "exclamationmark" : "wallet.bifold")
+                        }
+                        .gaugeStyle(.accessoryCircularCapacity)
+                        .tint(barColor)
+                        .accessibilityHidden(true)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -237,7 +231,7 @@ struct BudgetAndLoansScreen: View {
                     }
                 }
 
-                if item.isConfigured {
+                if item.isConfigured && !isTotal {
                     ProgressView(value: min(max(item.ratio, 0), 1))
                         .tint(barColor)
                 }
@@ -277,7 +271,8 @@ struct BudgetAndLoansScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 10)
+            .listRowBackground(SummaryBackground())
         } footer: {
             Text("借出/垫付、收回与借入/归还均独立记账，不计入日常消费统计，也不占用月度预算。")
         }
@@ -290,7 +285,7 @@ struct BudgetAndLoansScreen: View {
                     Text("记录借给朋友、垫付聚餐或向他人借款，支持分笔核销追踪")
                 } actions: {
                     Button("新增借还记录", action: onOpenNewLoan)
-                        .buttonStyle(.borderedProminent)
+                        .ledgerAction()
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
@@ -379,14 +374,6 @@ struct BudgetAndLoansScreen: View {
         }
     }
 
-    private func shiftMonth(_ delta: Int) {
-        let cal = Calendar.current
-        guard let current = cal.date(from: DateComponents(year: selectedYear, month: selectedMonth, day: 1)),
-              let next = cal.date(byAdding: .month, value: delta, to: current) else { return }
-        let comps = cal.dateComponents([.year, .month], from: next)
-        selectedYear = comps.year ?? selectedYear
-        selectedMonth = comps.month ?? selectedMonth
-    }
 }
 
 private struct BudgetEditSheet: View {

@@ -59,6 +59,7 @@ private struct RootThemeContainer: View {
             themeStore: themeStore,
             aiConfigStore: aiConfigStore
         )
+        .environment(\.ledgerAccent, themeStore.accentColor(for: effectiveScheme))
         .tint(themeStore.accentColor(for: effectiveScheme))
         .preferredColorScheme(themeStore.appearanceMode.preferredColorScheme)
         .environment(\.financeColors, FinanceSemanticColors.resolve(for: effectiveScheme))

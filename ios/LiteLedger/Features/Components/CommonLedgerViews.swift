@@ -27,6 +27,7 @@ struct CategoryIconBadge: View {
 
 /// 单条流水行（用于明细、统计大额、搜索结果等）
 struct TransactionRowView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.financeColors) private var financeColors
     let tx: TransactionSnapshot
     let category: LedgerCategory
@@ -52,6 +53,15 @@ struct TransactionRowView: View {
         return "\(prefix)\(Formatters.formatYuan(cents: tx.amountCents))"
     }
 
+    private var amountLabel: some View {
+        Text(signedAmountText)
+            .font(.system(.body, design: .rounded).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(amountColor)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+    }
+
     private var primaryTitle: String {
         if !tx.merchantNote.isEmpty { return tx.merchantNote }
         if !tx.counterparty.isEmpty { return "\(tx.type.displayLabel) · \(tx.counterparty)" }
@@ -60,7 +70,7 @@ struct TransactionRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CategoryIconBadge(category: category, size: 40)
+            if !typeSize.isAccessibilitySize { CategoryIconBadge(category: category, size: 40) }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -95,16 +105,16 @@ struct TransactionRowView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+
+                if typeSize.isAccessibilitySize { amountLabel }
             }
 
-            Spacer(minLength: 8)
-
-            Text(signedAmountText)
-                .font(.system(.body, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(amountColor)
-                .lineLimit(1)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 4)
+                amountLabel
+                    .layoutPriority(1)
+            }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
@@ -112,15 +122,15 @@ struct TransactionRowView: View {
 }
 
 /// 导航栏右上角原生记账入口（轻点记一笔，菜单提供识图/模板/借还/周期）
-struct QuickRecordToolbarMenu: View {
+struct QuickRecordToolbarMenu: ToolbarContent {
     let onQuickRecord: () -> Void
     let onScanReceipt: () -> Void
     let onOpenTemplates: () -> Void
     let onRecordLoan: () -> Void
     let onOpenRecurring: () -> Void
 
-    var body: some View {
-        HStack(spacing: 12) {
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
                 Button(action: onScanReceipt) {
                     Label("拍照 / 截图识图", systemImage: "doc.text.viewfinder")
@@ -136,22 +146,24 @@ struct QuickRecordToolbarMenu: View {
                     Label("周期账单管理", systemImage: "calendar.badge.clock")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .font(.body)
             }
             .accessibilityLabel("更多记账方式")
 
             Button(action: onQuickRecord) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
+                Image(systemName: "plus")
             }
             .accessibilityLabel("记一笔")
         }
     }
 }
 
-/// 底部柔和毛玻璃撤销提示胶囊
+/// 撤销提示跟随标签栏安全区。
 struct UndoToastOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     let toast: ToastUndoMessage
     let onUndo: (TransactionSnapshot) -> Void
     let onDismiss: () -> Void
@@ -161,14 +173,16 @@ struct UndoToastOverlay: View {
             Text(toast.message)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
 
             Spacer(minLength: 4)
 
             if let snap = toast.undoSnapshot {
-                Button("撤销") {
+                Button {
                     onUndo(snap)
                     onDismiss()
+                } label: {
+                    Text("撤销").frame(minWidth: 44, minHeight: 44)
                 }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderless)
@@ -179,18 +193,20 @@ struct UndoToastOverlay: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.bold))
+                    .frame(width: 44, height: 44)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("关闭提示")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.5))
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .toastSurface(opaque: opaque)
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 }
 

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct SettingsScreen: View {
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
     let themeStore: ThemeStore
@@ -37,9 +38,9 @@ struct SettingsScreen: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("品牌强调色")
+                    Text("主题色")
                         .font(.subheadline)
-                    HStack(spacing: 14) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: typeSize.isAccessibilitySize ? 2 : 5), spacing: 12) {
                         ForEach(BrandThemeSeed.allCases) { seed in
                             let isSelected = theme.brandSeed == seed
                             Button {
@@ -48,27 +49,37 @@ struct SettingsScreen: View {
                                 VStack(spacing: 4) {
                                     ZStack {
                                         Circle()
-                                            .fill(seed.accent(for: colorScheme))
-                                            .frame(width: 30, height: 30)
+                                            .fill(seed.accent(for: colorScheme).gradient)
+                                            .frame(width: 34, height: 34)
+                                            .padding(4)
+                                            .overlay {
+                                                if isSelected {
+                                                    Circle().strokeBorder(seed.accent(for: colorScheme), lineWidth: 2)
+                                                }
+                                            }
                                         if isSelected {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.weight(.bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(colorScheme == .dark ? Color.black : Color.white)
                                         }
                                     }
                                     Text(seed.label)
                                         .font(.caption2)
                                         .foregroundStyle(isSelected ? .primary : .secondary)
                                 }
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(seed.label)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .padding(.vertical, 4)
 
-                Toggle("隐私模式（隐藏金额）", isOn: Binding(
+                Toggle("隐藏金额", isOn: Binding(
                     get: { prefs.privacyBlurEnabled },
                     set: { newValue in
                         prefs.privacyBlurEnabled = newValue
@@ -79,11 +90,11 @@ struct SettingsScreen: View {
 
             Section("智能识图与自动化") {
                 Button(action: onOpenAiSettings) {
-                    Label("AI 与智能识图配置", systemImage: "sparkles")
+                    Label("AI 与识图", systemImage: "sparkles")
                 }
                 .foregroundStyle(.primary)
 
-                Toggle("到期自动入账周期账单", isOn: $prefs.recurringAutoPost)
+                Toggle("周期账单自动入账", isOn: $prefs.recurringAutoPost)
 
                 Button(action: onOpenRecurring) {
                     HStack {
@@ -99,7 +110,7 @@ struct SettingsScreen: View {
             Section("自定义管理") {
                 Button(action: onOpenCustomCategories) {
                     HStack {
-                        Label("自定义分类（SF Symbols / Emoji）", systemImage: "square.grid.2x2")
+                        Label("自定义分类", systemImage: "square.grid.2x2")
                         Spacer()
                         Text("\(preferences.customCategories.count)")
                             .foregroundStyle(.secondary)
@@ -138,7 +149,7 @@ struct SettingsScreen: View {
                 Button {
                     showImporter = true
                 } label: {
-                    Label("从备份恢复（兼容 Android JSON）", systemImage: "square.and.arrow.down")
+                    Label("从备份恢复", systemImage: "square.and.arrow.down")
                 }
 
                 Button {
@@ -149,7 +160,7 @@ struct SettingsScreen: View {
             } header: {
                 Text("数据与备份")
             } footer: {
-                Text("完整备份采用 LiteLedger Schema v4 JSON 格式，可在 iOS 与 Android 端双向无损迁移，重复导入自动按 UID 幂等去重。")
+                Text("可恢复来自轻记 iOS 或 Android 的 JSON 备份。重复导入时按记录 ID 去重。")
             }
 
             Section("体验与重置") {
