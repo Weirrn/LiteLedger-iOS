@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 微信支付（.xlsx / .csv）与支付宝（.csv）三步向导式账单导入工作台
@@ -45,7 +46,9 @@ struct BillImportSheet: View {
         } else if let ooxml = UTType("org.openxmlformats.spreadsheetml.sheet") {
             types.append(ooxml)
         }
+        types.append(.spreadsheet)
         types.append(.plainText)
+        types.append(.item)
         return types
     }
 
@@ -156,25 +159,35 @@ struct BillImportSheet: View {
                     }
                 }
             }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: Self.supportedFileTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                handleFileSelection(result)
+            .sheet(isPresented: $showFileImporter) {
+                BillDocumentPicker(
+                    contentTypes: Self.supportedFileTypes,
+                    onPickedFiles: { files in
+                        showFileImporter = false
+                        handlePickedFiles(files)
+                    },
+                    onError: { message in
+                        showFileImporter = false
+                        errorMessage = message
+                    },
+                    onCancel: {
+                        showFileImporter = false
+                    }
+                )
+                .ignoresSafeArea()
             }
-            .sheet(item: editingBinding) { draft in
-                ImportedDraftEditorSheet(
-                    draft: draft,
-                    customCategories: preferences.customCategories,
-                    paymentMethods: preferences.paymentMethods,
-                    privacyBlur: preferences.privacyBlurEnabled
-                ) { updated in
-                    applyEditedDraft(updated)
-                }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: editingBinding) { draft in
+            ImportedDraftEditorSheet(
+                draft: draft,
+                customCategories: preferences.customCategories,
+                paymentMethods: preferences.paymentMethods,
+                privacyBlur: preferences.privacyBlurEnabled
+            ) { updated in
+                applyEditedDraft(updated)
             }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -907,57 +920,49 @@ struct BillImportSheet: View {
 
     // MARK: - 交互逻辑
 
-    private func handleFileSelection(_ result: Result<[URL], Error>) {
-        switch result {
-        case .failure(let error):
-            errorMessage = "读取文件失败：\(error.localizedDescription)"
-        case .success(let urls):
-            guard !urls.isEmpty else { return }
-            isParsing = true
-            errorMessage = nil
+    private func handlePickedFiles(_ files: [(fileName: String, data: Data)]) {
+        guard !files.isEmpty else { return }
+        isParsing = true
+        errorMessage = nil
 
-            var parsedFiles: [ParsedBillFile] = []
-            var errors: [String] = []
+        var parsedFiles: [ParsedBillFile] = []
+        var errors: [String] = []
 
-            for url in urls {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    let data = try Data(contentsOf: url)
-                    let parsed = try ExternalBillParser.parse(data: data, fileName: url.lastPathComponent)
-                    parsedFiles.append(parsed)
-                } catch {
-                    errors.append(error.localizedDescription)
-                }
+        for file in files {
+            do {
+                let parsed = try ExternalBillParser.parse(data: file.data, fileName: file.fileName)
+                parsedFiles.append(parsed)
+            } catch {
+                errors.append(error.localizedDescription)
             }
+        }
 
-            isParsing = false
+        isParsing = false
 
-            guard !parsedFiles.isEmpty else {
-                errorMessage = errors.joined(separator: "\n")
-                return
-            }
+        guard !parsedFiles.isEmpty else {
+            errorMessage = errors.joined(separator: "\n")
+            return
+        }
 
-            let newDrafts = BillImportService.buildDrafts(
-                from: parsedFiles,
-                existingTransactions: ledgerStore.transactions,
-                customCategories: preferences.customCategories,
-                availablePaymentMethods: preferences.paymentMethods
-            )
+        let newDrafts = BillImportService.buildDrafts(
+            from: parsedFiles,
+            existingTransactions: ledgerStore.transactions,
+            customCategories: preferences.customCategories,
+            availablePaymentMethods: preferences.paymentMethods
+        )
 
-            if case .review = stage {
-                fileSummaries.append(contentsOf: parsedFiles.map(\.summary))
-                drafts = (drafts + newDrafts).sorted { $0.timestamp > $1.timestamp }
-            } else {
-                fileSummaries = parsedFiles.map(\.summary)
-                drafts = newDrafts
-                activeFilter = .all
-                stage = .review
-            }
+        if case .review = stage {
+            fileSummaries.append(contentsOf: parsedFiles.map(\.summary))
+            drafts = (drafts + newDrafts).sorted { $0.timestamp > $1.timestamp }
+        } else {
+            fileSummaries = parsedFiles.map(\.summary)
+            drafts = newDrafts
+            activeFilter = .all
+            stage = .review
+        }
 
-            if !errors.isEmpty {
-                errorMessage = errors.joined(separator: "\n")
-            }
+        if !errors.isEmpty {
+            errorMessage = errors.joined(separator: "\n")
         }
     }
 
@@ -1177,6 +1182,77 @@ private struct ImportedDraftEditorSheet: View {
                     .fontWeight(.semibold)
                 }
             }
+        }
+    }
+}
+
+// MARK: - 原生文档选择器（asCopy: true，兼容 LiveContainer 与侧载容器沙盒）
+
+private struct BillDocumentPicker: UIViewControllerRepresentable {
+    let contentTypes: [UTType]
+    let onPickedFiles: ([(fileName: String, data: Data)]) -> Void
+    let onError: (String) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onPickedFiles: onPickedFiles,
+            onError: onError,
+            onCancel: onCancel
+        )
+    }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: contentTypes, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPickedFiles: ([(fileName: String, data: Data)]) -> Void
+        let onError: (String) -> Void
+        let onCancel: () -> Void
+
+        init(
+            onPickedFiles: @escaping ([(fileName: String, data: Data)]) -> Void,
+            onError: @escaping (String) -> Void,
+            onCancel: @escaping () -> Void
+        ) {
+            self.onPickedFiles = onPickedFiles
+            self.onError = onError
+            self.onCancel = onCancel
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            var loaded: [(fileName: String, data: Data)] = []
+            var readErrors: [String] = []
+
+            for url in urls {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let data = try Data(contentsOf: url)
+                    loaded.append((fileName: url.lastPathComponent, data: data))
+                } catch {
+                    readErrors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+
+            if !loaded.isEmpty {
+                onPickedFiles(loaded)
+            } else if !readErrors.isEmpty {
+                onError("读取文件失败：\(readErrors.joined(separator: "；"))")
+            } else {
+                onCancel()
+            }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onCancel()
         }
     }
 }
