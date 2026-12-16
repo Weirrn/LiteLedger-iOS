@@ -178,17 +178,25 @@ struct TransactionDetailSheet: View {
         }
 
         Section("支付对象与备注") {
-            LabeledContent("支付对象") {
-                TextField("商户或收付款方（可选）", text: $merchant)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("支付对象（可选）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("商户或收付款方", text: $merchant, axis: .vertical)
                     .focused($field, equals: .merchant)
-                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1...3)
             }
+            .padding(.vertical, 2)
 
-            LabeledContent("备注") {
-                TextField("补充说明（可选）", text: $merchantNote)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("备注（可选）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("补充说明", text: $merchantNote, axis: .vertical)
                     .focused($field, equals: .note)
-                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2...5)
             }
+            .padding(.vertical, 2)
         }
 
         Section {
@@ -240,6 +248,8 @@ struct TransactionDetailSheet: View {
                 CategoryIconBadge(category: cat, size: 52)
                 Text(transaction.displayTitle(categoryName: cat.name))
                     .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
                 Text(Formatters.formatYuan(cents: transaction.amountCents, privacyBlur: preferences.privacyBlurEnabled))
                     .ledgerAmount()
                 Text("\(transaction.type.displayLabel) · \(transaction.source.displayLabel)")
@@ -258,10 +268,28 @@ struct TransactionDetailSheet: View {
                 LabeledContent("支付方式", value: transaction.paymentMethod)
             }
             if !transaction.merchant.isEmpty {
-                LabeledContent("支付对象", value: transaction.merchant)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("支付对象")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(transaction.merchant)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
             }
             if !transaction.merchantNote.isEmpty {
-                LabeledContent("备注", value: transaction.merchantNote)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("备注")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(transaction.merchantNote)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
             }
             if isLoanRelated && !transaction.counterparty.isEmpty {
                 LabeledContent("借还对象", value: transaction.counterparty)

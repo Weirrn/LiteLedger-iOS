@@ -1125,14 +1125,23 @@ private struct ImportedDraftEditorSheet: View {
                 }
 
                 Section("支付对象与备注") {
-                    LabeledContent("支付对象") {
-                        TextField("商户或收付款方（可选）", text: $draft.title)
-                            .multilineTextAlignment(.trailing)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("支付对象（可选）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("商户或收付款方", text: $draft.title, axis: .vertical)
+                            .lineLimit(1...3)
                     }
-                    LabeledContent("备注") {
-                        TextField("补充说明（可选）", text: $draft.note)
-                            .multilineTextAlignment(.trailing)
+                    .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("备注（可选）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("补充说明", text: $draft.note, axis: .vertical)
+                            .lineLimit(2...4)
                     }
+                    .padding(.vertical, 2)
                 }
 
                 if !draft.duplicateMatches.isEmpty {

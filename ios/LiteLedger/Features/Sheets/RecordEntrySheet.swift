@@ -108,22 +108,35 @@ struct RecordEntrySheet: View {
                         InputWarning("请输入大于零的金额，最多两位小数")
                     }
                     if entryMode == .manual {
-                        LabeledContent("支付对象") {
-                            TextField("商户或收付款方（可选）", text: $merchant)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("支付对象（可选）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("商户或收付款方", text: $merchant, axis: .vertical)
                                 .focused($field, equals: .merchant)
-                                .multilineTextAlignment(.trailing)
+                                .lineLimit(1...3)
                         }
-                        LabeledContent("备注") {
-                            TextField("补充说明（可选）", text: $merchantNote)
+                        .padding(.vertical, 2)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("备注（可选）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("补充说明", text: $merchantNote, axis: .vertical)
                                 .focused($field, equals: .note)
-                                .multilineTextAlignment(.trailing)
+                                .lineLimit(2...4)
                         }
+                        .padding(.vertical, 2)
                     } else {
-                        LabeledContent("备注") {
-                            TextField("补充说明（可选）", text: $merchantNote)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("备注（可选）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("补充说明", text: $merchantNote, axis: .vertical)
                                 .focused($field, equals: .note)
-                                .multilineTextAlignment(.trailing)
+                                .lineLimit(2...4)
                         }
+                        .padding(.vertical, 2)
                     }
                 }
 

@@ -32,6 +32,7 @@ struct TransactionRowView: View {
     let tx: TransactionSnapshot
     let category: LedgerCategory
     let privacyBlur: Bool
+    var tagColor: (String) -> Color = { _ in .accentColor }
 
     private var amountColor: Color {
         switch tx.type {
@@ -59,7 +60,7 @@ struct TransactionRowView: View {
             .monospacedDigit()
             .foregroundStyle(amountColor)
             .lineLimit(1)
-            .minimumScaleFactor(0.65)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private var primaryTitle: String {
@@ -71,21 +72,35 @@ struct TransactionRowView: View {
         return tx.merchantNote
     }
 
+    private var metadataLineText: String {
+        var parts: [String] = [category.name]
+        if !tx.paymentMethod.isEmpty {
+            parts.append(tx.paymentMethod)
+        }
+        parts.append(Formatters.formatTime(date: tx.timestamp))
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            if !typeSize.isAccessibilitySize { CategoryIconBadge(category: category, size: 40) }
+        HStack(alignment: .center, spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                CategoryIconBadge(category: category, size: 40)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                // 1. 支付对象 / 主标题 + 固定宽附件/类型标记
+                HStack(spacing: 5) {
                     Text(primaryTitle)
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     if tx.receiptLocalPath != nil {
                         Image(systemName: "paperclip")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
 
                     if let badge = tx.type.shortBadge {
@@ -95,45 +110,54 @@ struct TransactionRowView: View {
                             .padding(.vertical, 2)
                             .background(amountColor.opacity(0.14), in: Capsule())
                             .foregroundStyle(amountColor)
+                            .fixedSize()
                     }
                 }
 
-                HStack(spacing: 6) {
-                    Text(category.name)
-                    if let note = secondaryNotePreview {
-                        Text("·")
-                        Text(note)
-                    }
-                    if !tx.paymentMethod.isEmpty {
-                        Text("·")
-                        Text(tx.paymentMethod)
-                    }
-                    Text("·")
-                    Text(Formatters.formatTime(date: tx.timestamp))
+                // 2. 独立备注行（仅当支付对象与备注同时存在时显示，彻底隔离长备注挤压）
+                if let note = secondaryNotePreview {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .truncationMode(.tail)
+                }
+
+                // 3. 稳定的元数据行（单一拼接串，绝不碎裂省略）
+                HStack(spacing: 5) {
+                    Text(metadataLineText)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     if let sourceBadge = tx.source.badgeLabel {
                         Text("·")
+                            .fixedSize()
                         Text(sourceBadge)
                             .foregroundStyle(.tint)
+                            .fixedSize()
                     }
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                .foregroundStyle(secondaryNotePreview == nil ? .secondary : .tertiary)
 
+                // 4. 标签胶囊（真实标签色，单行防折行溢出）
                 if !tx.tags.isEmpty {
                     HStack(spacing: 4) {
-                        ForEach(tx.tags.prefix(3), id: \.self) { tagName in
-                            Text("#\(tagName)")
+                        ForEach(tx.tags.prefix(3), id: \.self) { name in
+                            let color = tagColor(name)
+                            Text("#\(name)")
                                 .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
-                                .background(Color.accentColor.opacity(0.1), in: Capsule())
-                                .foregroundStyle(.tint)
+                                .background(color.opacity(0.12), in: Capsule())
+                                .foregroundStyle(color)
                         }
                         if tx.tags.count > 3 {
                             Text("+\(tx.tags.count - 3)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
                     }
                     .padding(.top, 1)
@@ -141,11 +165,11 @@ struct TransactionRowView: View {
 
                 if typeSize.isAccessibilitySize { amountLabel }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if !typeSize.isAccessibilitySize {
-                Spacer(minLength: 4)
                 amountLabel
-                    .layoutPriority(1)
+                    .layoutPriority(2)
             }
         }
         .padding(.vertical, 3)

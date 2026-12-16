@@ -188,7 +188,12 @@ struct AnalyticsScreen: View {
                     ForEach(snapshot.anomalousTransactions) { tx in
                         let cat = CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories)
                         Button { onSelectTransaction(tx) } label: {
-                            TransactionRowView(tx: tx, category: cat, privacyBlur: preferences.privacyBlurEnabled)
+                            TransactionRowView(
+                                tx: tx,
+                                category: cat,
+                                privacyBlur: preferences.privacyBlurEnabled,
+                                tagColor: preferences.tagColor(for:)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
@@ -224,7 +229,12 @@ struct AnalyticsScreen: View {
                     ForEach(snapshot.topTransactions) { tx in
                         let cat = CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories)
                         Button { onSelectTransaction(tx) } label: {
-                            TransactionRowView(tx: tx, category: cat, privacyBlur: preferences.privacyBlurEnabled)
+                            TransactionRowView(
+                                tx: tx,
+                                category: cat,
+                                privacyBlur: preferences.privacyBlurEnabled,
+                                tagColor: preferences.tagColor(for:)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
