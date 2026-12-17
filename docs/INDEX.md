@@ -1,0 +1,23 @@
+# LiteLedger-iOS 知识地图
+
+先按任务定位以下文档，避免全量扫库：
+
+## 项目入口与总览
+
+- [协作规则](../AGENTS.md)：通用协作规范、安全边界、Spec 留痕与跨会话交接流程。
+- [iOS 项目简介](../ios/README.md)：应用定位、技术栈摘要与无签名 IPA 安装方式。
+- [架构说明](architecture.md)：Target 划分、模块职责、持久化与 App Group 共享边界。
+- [开发与验证](development.md)：macOS 本地构建/单测、Windows 静态检查与 GitHub Actions 云端构建说明。
+
+## 工程与自动化入口
+
+- [XcodeGen 工程配置](../ios/project.yml)：Target、源文件排除规则、Swift 6 并发设置、Bundle ID 与 App Group 权限。
+- [iOS 构建工作流](../.github/workflows/ios-build.yml)：自动与手动触发规则、macOS runner 选择、单测及无签名 IPA 打包流程。
+
+## 生效规范（`docs/specs/`）
+
+- 当前尚未建立独立生效规范文档；待活动变更验收通过后，将稳定规则按需合并至 [架构说明](architecture.md) / [开发与验证](development.md) 或新增 `docs/specs/<功能>.md` 并登记于此。
+
+## 活动变更（`docs/changes/`）
+
+- [iPhone 记账界面升级](changes/ios-native-ui.md)：当前状态为「云端构建与单测通过，待真机验收」，包含明细/预算/快速记账/撤销与统计分周期改版的实施记录及最新交接点。
