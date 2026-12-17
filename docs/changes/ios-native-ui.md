@@ -80,19 +80,20 @@
 
 本地静态检查见上。Windows 缺少 Xcode，下一步在 macOS 用 XcodeGen 生成工程并运行 LiteLedgerTests，验证 iOS 18 与 26 的键盘、标签栏安全区、借还深链与还款、长按复制和撤销。用常规字号核实首屏账单数、键盘弹出时的可见分类，再检查大字号、深色模式和减少动态效果。验证通过后合并生效规则。
 
-## 统计分周期改版（2026-12-17，源码已实现，待 Apple 平台验收）
+## 统计分周期改版（2026-12-17，云端构建与单测通过，待真机验收）
 
 用户已确认按查账目的区分四个周期。保留 AnalyticsSnapshot 净支出、退款、收入和借还隔离规则。日用时间线，周用七柱和日均线，月默认周一起始热力日历，可切换并记住累计趋势，年用双线和分类环图。月年同屏显示收支结余。仅由本地记录计算少量可核对的观察，缺少记录不推断实际消费。保留分类、商户、大额和异常提示，隐私模式遮挡金额和图形。仅新增本机展示偏好，无模型、备份、接口或权限变更，无迁移脚本。
 
 - [x] 以现有快照生成逐日净额、累计值、跨期比较和下钻日期，覆盖退款、闰月和跨年。
 - [x] 分周期视图和联动（源码），年进月，周/月进日，账单进入已有详情。禁止进入未来，返回保留上层状态。
 - [x] 本地静态检查。通过 .work/swift-check 已有 Tree-sitter Swift 解析 4 个统计文件和 LedgerCalculatorTests.swift，均无语法节点错误或行尾空白。git diff --check 通过。静态解析不验证 Swift 类型和 SDK 接口。
-- [ ] Xcode 构建及测试，核实空账本、隐私、字号、主题、滑动选点与返回位置。
+- [x] Xcode 模拟器 17 项测试全部通过，含新增统计和撤销用例。真机 Release 构建通过。
+- [ ] 真机核实空账本、隐私、字号、主题、滑动选点与返回位置。
 
 ### 当前交接
 
-2026-12-17，基线 e8298cf，暂存区为空。保留上轮未提交文件（见上节）。本轮修改本记录、ios/LiteLedger/Features/Analytics/AnalyticsScreen.swift 和 ios/LiteLedgerTests/LedgerCalculatorTests.swift，新增同一统计目录下的 AnalyticsCharts.swift、AnalyticsRanks.swift、AnalyticsSeries.swift，均未提交。无新增临时文件。
+2026-12-17，基线 e8298cf，应用与测试已随 51db76c 推送 main。修改 AnalyticsScreen.swift 和 LedgerCalculatorTests.swift，新增 AnalyticsCharts.swift、AnalyticsRanks.swift、AnalyticsSeries.swift。未提交的既有协作文件及 .work 保留，本次无新增临时文件。
 
 月视图用 periodTransactions 逐日汇总，旧五天分组不变。洞察只比较两个月共同天数内均有记录的分类，选净额变化绝对值最大的一项。未记支出天数从月内首笔支出起算，跳过今天和未来。年度回顾只在有记录的月份中比较结余。月视图模式使用 analytics.showCumulative 保存。商户仍用未扣退款的支出，界面注明口径。
 
-Windows 无 swiftc、Xcode 和 iOS SDK，未编译或执行单测。下一步按 docs/development.md 在 macOS 生成工程，运行 LiteLedgerTests，重点检查 LedgerCalculatorTests 新增三例（闰月净额和收入隔离、零净额与未记日期、跨年同期和偏移）。真机复核深浅主题、隐私、动态字号、累计线长短月、图表滑动与纵向滚动、年选月后收入模式保留、日期弹层转账单详情及返回位置。
+默认 Intel 构建长时间停留在测试阶段，使用同一提交在 macos-15 执行[云端构建](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50016202657)，成功后请求取消重复任务。模拟器日志显示初次存储恢复成功，17 项测试零失败。未签名 Release IPA 已核对主程序和 Widget、通过 USB 传入 AltLoad 并读回比对一致。尚未重签安装。下一步真机复核主题、隐私、字号、长短月、图表选点、下钻与返回位置以及上轮交互清单，验收后合并生效规则。
