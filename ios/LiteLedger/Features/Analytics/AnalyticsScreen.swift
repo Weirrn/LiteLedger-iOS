@@ -50,48 +50,69 @@ struct AnalyticsScreen: View {
     var body: some View {
         let now = Date()
         let data = snapshot(type, offset, now)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                PeriodNavigator(title: data.periodTitle, atPresent: offset == 0, canAdvance: offset < 0,
-                                step: { offset = min(0, offset + $0) }, reset: { offset = 0 })
-                if !monthOnly {
+
+        List {
+            if !monthOnly {
+                Section {
                     Picker("统计周期", selection: Binding(get: { period }, set: {
                         period = $0
                         offset = 0
                     })) {
-                        ForEach(AnalyticsPeriod.allCases) { item in Text(item.label).tag(item) }
-                    }.pickerStyle(.segmented)
+                        ForEach(AnalyticsPeriod.allCases) { item in
+                            Text(item.label).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                 }
-                summary(data)
-                if hidden {
-                    Label("金额与图表已隐藏", systemImage: "eye.slash").foregroundStyle(.secondary)
-                } else {
-                    visual(data, now: now).id("\(period.rawValue)-\(offset)-\(type.rawValue)")
-                }
-                if period == .day {
-                    timeline(data.periodTransactions, select: onSelectTransaction)
-                } else {
-                    Divider()
-                    AnalyticsRanks(data: data, type: type, annual: period == .year, preferences: preferences,
-                                   show: { detail = AnalyticsDetail(title: $0, records: $1) },
-                                   select: onSelectTransaction)
-                        .id(type)
-                }
+                .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+                .listRowBackground(Color.clear)
             }
-            .padding(.horizontal, 20).padding(.bottom, 24)
+
+            Section {
+                heroSummaryCard(data)
+            }
+            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
+
+            if hidden {
+                Section {
+                    Label("金额与图表已隐藏", systemImage: "eye.slash")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 12)
+                }
+            } else {
+                visualSections(data, now: now)
+            }
+
+            if period == .day {
+                dayTimelineSection(data.periodTransactions, select: onSelectTransaction)
+            } else {
+                AnalyticsRanks(
+                    data: data,
+                    type: type,
+                    annual: period == .year,
+                    preferences: preferences,
+                    show: { detail = AnalyticsDetail(title: $0, records: $1) },
+                    select: onSelectTransaction
+                )
+                .id(type)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
+        .observeBottomBarScroll(for: .analytics)
         .navigationTitle(monthOnly ? "月统计" : "统计")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { preferences.privacyBlurEnabled.toggle() } label: {
-                    Label(hidden ? "显示金额" : "隐藏金额", systemImage: hidden ? "eye.slash" : "eye")
-                }
-            }
-        }
+        .navigationBarTitleDisplayMode(monthOnly ? .inline : .large)
         .navigationDestination(item: $monthDate) { date in
-            AnalyticsScreen(ledgerStore: ledgerStore, preferences: preferences,
-                            onSelectTransaction: onSelectTransaction, month: date, initialType: type)
+            AnalyticsScreen(
+                ledgerStore: ledgerStore,
+                preferences: preferences,
+                onSelectTransaction: onSelectTransaction,
+                month: date,
+                initialType: type
+            )
+            .toolbar(.hidden, for: .tabBar)
         }
         .sheet(item: $detail, onDismiss: {
             if let pending {
@@ -100,16 +121,23 @@ struct AnalyticsScreen: View {
             }
         }) { item in
             NavigationStack {
-                ScrollView {
-                    timeline(item.records, showDate: !item.timeline) { tx in
+                List {
+                    timelineRows(item.records, showDate: !item.timeline) { tx in
                         pending = tx
                         detail = nil
-                    }.padding()
+                    }
                 }
-                .navigationTitle(item.title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { detail = nil } } }
+                .listStyle(.insetGrouped)
+                .navigationTitle(item.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { detail = nil }
+                    }
+                }
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -117,181 +145,343 @@ struct AnalyticsScreen: View {
         Formatters.formatYuan(cents: cents, privacyBlur: hidden)
     }
 
-    private func summary(_ data: AnalyticsSnapshot) -> some View {
+    private var privacyButton: some View {
+        Button {
+            preferences.privacyBlurEnabled.toggle()
+            ledgerStore.syncWidgetSnapshot()
+        } label: {
+            Label(hidden ? "显示金额" : "隐藏金额", systemImage: hidden ? "eye.slash" : "eye")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .frame(minWidth: 44, minHeight: 44)
+    }
+
+    // MARK: - 统一 Hero 总览卡片
+
+    private func heroSummaryCard(_ data: AnalyticsSnapshot) -> some View {
         let balance = data.incomeCents - data.netExpenseCents
         let annual = period == .year
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                                             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+
         return VStack(alignment: .leading, spacing: 10) {
-            if annual {
-                Text("年度结余").font(.subheadline).foregroundStyle(.secondary)
-            } else {
-                Button { type = type == .expense ? .income : .expense } label: {
-                    HStack {
-                        Text(metric).font(.subheadline.weight(.semibold))
-                        Image(systemName: "arrow.left.arrow.right").font(.caption)
-                    }.frame(minHeight: 36)
-                }.accessibilityHint(type == .expense ? "切换到收入" : "切换到净支出")
+            HStack(spacing: 4) {
+                PeriodNavigator(
+                    title: data.periodTitle,
+                    atPresent: offset == 0,
+                    canAdvance: offset < 0,
+                    step: { offset = min(0, offset + $0) },
+                    reset: { offset = 0 }
+                )
+                privacyButton
             }
-            if annual {
-                Text(amount(balance)).ledgerAmount()
-            } else {
-                Button { type = type == .expense ? .income : .expense } label: {
-                    Text(amount(data.totalDisplayCents)).ledgerAmount()
-                }.buttonStyle(.plain)
-                .accessibilityHint(type == .expense ? "切换到收入" : "切换到净支出")
+
+            VStack(alignment: .leading, spacing: 5) {
+                if annual {
+                    Text("年度结余")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    HeroAmountText(cents: balance, privacyBlur: hidden)
+                } else {
+                    Button {
+                        type = type == .expense ? .income : .expense
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(metric)
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(tint.opacity(0.13), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(type == .expense ? "切换到收入" : "切换到净支出")
+
+                    Button {
+                        type = type == .expense ? .income : .expense
+                    } label: {
+                        HeroAmountText(cents: data.totalDisplayCents, privacyBlur: hidden)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(type == .expense ? "切换到收入" : "切换到净支出")
+                }
+
+                if !hidden {
+                    let notes = summarySubNotes(data: data, annual: annual)
+                    if !notes.isEmpty {
+                        Text(notes.joined(separator: " · "))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
-            if !hidden, !annual, !data.periodTransactions.isEmpty, let delta = data.comparisonLabel {
-                Text(delta).font(.subheadline).foregroundStyle(.secondary)
-            }
+
             if annual {
+                Divider()
                 layout {
                     metricButton("净支出", data.netExpenseCents, .expense)
                     metricButton("收入", data.incomeCents, .income)
-                    item("储蓄率", hidden ? "****" : data.savingsRatePercent.map { "\($0)%" } ?? "—")
+                    metricCell("储蓄率", hidden ? "****" : data.savingsRatePercent.map { "\($0)%" } ?? "—", color: .primary)
                 }
             } else if period == .month {
+                Divider()
                 layout {
                     if type == .expense {
                         metricButton("收入", data.incomeCents, .income)
                     } else {
                         metricButton("净支出", data.netExpenseCents, .expense)
                     }
-                    item("结余", amount(balance))
-                    item("日均", amount(data.averageCents))
+                    metricCell("结余", amount(balance), color: .primary)
+                    metricCell("日均", amount(data.averageCents), color: .primary)
                 }
             }
-            if type == .expense && !hidden && data.refundCents > 0 {
-                Text("支出 \(amount(data.grossExpenseCents))，已扣除退款 \(amount(data.refundCents))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }
+    }
+
+    private func summarySubNotes(data: AnalyticsSnapshot, annual: Bool) -> [String] {
+        var parts: [String] = []
+        if !annual, !data.periodTransactions.isEmpty, let delta = data.comparisonLabel {
+            parts.append(delta)
+        }
+        if type == .expense && data.refundCents > 0 {
+            parts.append("已扣退款 \(Formatters.formatCompactYuan(cents: data.refundCents))")
+        }
+        return parts
     }
 
     private func metricButton(_ label: String, _ cents: Int64, _ kind: TransactionType) -> some View {
-        Button { type = kind } label: {
-            item(label, amount(cents))
-                .foregroundStyle(type == kind ? tint : Color.primary)
-                .overlay(alignment: .bottomLeading) {
-                    if type == kind { Capsule().fill(tint).frame(width: 24, height: 3) }
+        let isSelected = type == kind
+        let valueColor: Color = kind == .income ? colors.income : (isSelected ? tint : .primary)
+        return Button {
+            type = kind
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? tint : .secondary)
+                Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: hidden))
+                    .font(.system(.callout, design: .rounded, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.bottom, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomLeading) {
+                if isSelected {
+                    Capsule().fill(tint).frame(width: 22, height: 2.5)
                 }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(type == kind ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func item(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.65)
+    private func metricCell(_ label: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.callout, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-        .contentShape(Rectangle())
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
+
+    // MARK: - 图表与观察卡片
 
     @ViewBuilder
-    private func visual(_ data: AnalyticsSnapshot, now: Date) -> some View {
+    private func visualSections(_ data: AnalyticsSnapshot, now: Date) -> some View {
         switch period {
         case .day:
             let parts = data.categoryBreakdown.filter { $0.netCents > 0 }
             if !parts.isEmpty {
-                GeometryReader { geo in
-                    HStack(spacing: 0) {
-                        ForEach(parts) { part in
-                            part.category.color.frame(width: geo.size.width * CGFloat(part.sharePercent))
-                        }
-                    }.clipShape(Capsule())
-                }.frame(height: 9)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
-                        ForEach(parts) { part in
-                            Button {
-                                detail = AnalyticsDetail(title: part.category.name, records: data.periodTransactions.filter {
-                                    $0.categoryId == part.id
-                                })
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle().fill(part.category.color).frame(width: 8, height: 8)
-                                    Text("\(part.category.name) \(Int((part.sharePercent * 100).rounded()))%")
+                Section("分类构成") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        GeometryReader { geo in
+                            HStack(spacing: 0) {
+                                ForEach(parts) { part in
+                                    part.category.color.frame(width: geo.size.width * CGFloat(part.sharePercent))
                                 }
-                            }.buttonStyle(.plain)
+                            }
+                            .clipShape(Capsule())
                         }
+                        .frame(height: 9)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                ForEach(parts) { part in
+                                    Button {
+                                        detail = AnalyticsDetail(
+                                            title: part.category.name,
+                                            records: data.periodTransactions.filter { $0.categoryId == part.id }
+                                        )
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Circle().fill(part.category.color).frame(width: 8, height: 8)
+                                            Text("\(part.category.name) \(Int((part.sharePercent * 100).rounded()))%")
+                                                .foregroundStyle(.primary)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .font(.caption)
                     }
-                }.font(.caption)
-            }
-        case .week:
-            if data.periodTransactions.isEmpty {
-                ContentUnavailableView("该周暂无\(metric)记录", systemImage: "chart.bar")
-            } else {
-                AnalyticsPlot(period: .week, primary: data.buckets, average: data.averageCents, color: tint) {
-                    openDay($0, data)
+                    .padding(.vertical, 4)
                 }
             }
-            if let peak = data.buckets.filter({ $0.startDate <= now && $0.amountCents > 0 })
-                .max(by: { $0.amountCents < $1.amountCents }) {
-                Button { openDay(peak.startDate, data) } label: {
-                    LabeledContent("\(peak.label)\(metric)最高", value: amount(peak.amountCents))
-                }.buttonStyle(.plain)
+
+        case .week:
+            Section("周趋势") {
+                if data.periodTransactions.isEmpty {
+                    ContentUnavailableView("该周暂无\(metric)记录", systemImage: "chart.bar")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                } else {
+                    AnalyticsPlot(
+                        period: .week,
+                        primary: data.buckets,
+                        average: data.averageCents,
+                        color: tint
+                    ) { openDay($0, data) }
+                    .id("week-\(offset)-\(type.rawValue)")
+                    .padding(.vertical, 4)
+                }
+
+                if let peak = data.buckets
+                    .filter({ $0.startDate <= now && $0.amountCents > 0 })
+                    .max(by: { $0.amountCents < $1.amountCents }) {
+                    Button {
+                        openDay(peak.startDate, data)
+                    } label: {
+                        HStack {
+                            Text("\(peak.label)\(metric)最高")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(amount(peak.amountCents))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+
         case .month:
             let days = AnalyticsSeries.month(data, now: now)
-            HStack {
-                Text(cumulative ? "累计\(metric)" : "\(metric)日历").font(.headline)
-                Spacer()
-                Picker("月视图", selection: $cumulative) {
-                    Text("日历").tag(false)
-                    Text("累计").tag(true)
-                }.pickerStyle(.segmented).frame(maxWidth: 135)
-            }
             let previous = snapshot(type, offset - 1, now)
             let prior = AnalyticsSeries.month(previous, now: now)
-            if cumulative && data.periodTransactions.isEmpty && previous.periodTransactions.isEmpty {
-                ContentUnavailableView("连续两个月暂无记录", systemImage: "chart.xyaxis.line")
-            } else if cumulative {
-                AnalyticsPlot(period: .month, primary: [], days: days, previous: prior,
-                              color: tint) { openDay($0, data) }
-            } else {
-                AnalyticsCalendar(days: days, color: tint) { openDay($0, data) }
-            }
-            if !data.periodTransactions.isEmpty {
-                let missing = AnalyticsSeries.missingExpenseDays(days, now: now)
-                let cutoff = min(days.filter { !$0.isFuture }.count, prior.count)
-                if let change = AnalyticsSeries.largestChange(current: data, previous: previous, through: cutoff) {
+            let missing = AnalyticsSeries.missingExpenseDays(days, now: now)
+            let cutoff = min(days.filter { !$0.isFuture }.count, prior.count)
+            let change = data.periodTransactions.isEmpty ? nil : AnalyticsSeries.largestChange(current: data, previous: previous, through: cutoff)
+
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(cumulative ? "累计\(metric)" : "\(metric)日历")
+                            .font(.headline)
+                        Spacer()
+                        Picker("月视图", selection: $cumulative) {
+                            Text("日历").tag(false)
+                            Text("累计").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 132)
+                    }
+
+                    if cumulative && data.periodTransactions.isEmpty && previous.periodTransactions.isEmpty {
+                        ContentUnavailableView("连续两个月暂无记录", systemImage: "chart.xyaxis.line")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    } else if cumulative {
+                        AnalyticsPlot(
+                            period: .month,
+                            primary: [],
+                            days: days,
+                            previous: prior,
+                            color: tint
+                        ) { openDay($0, data) }
+                        .id("month-cum-\(offset)-\(type.rawValue)")
+                    } else {
+                        AnalyticsCalendar(days: days, color: tint) { openDay($0, data) }
+                            .id("month-cal-\(offset)-\(type.rawValue)")
+                    }
+                }
+                .padding(.vertical, 4)
+
+                if let change {
                     let direction = change.delta > 0 ? "多" : "少"
-                    Label("前 \(cutoff) 天，\(change.name)\(metric)比上月同期\(direction) \(amount(abs(change.delta)))",
-                          systemImage: "arrow.left.arrow.right")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Label(
+                        "前 \(cutoff) 天，\(change.name)\(metric)比上月同期\(direction) \(amount(abs(change.delta)))",
+                        systemImage: "arrow.left.arrow.right"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
-                if type == .expense && missing > 0 {
+
+                if !data.periodTransactions.isEmpty && type == .expense && missing > 0 {
                     Label("自月内首笔支出起，已有 \(missing) 天未记支出（不含今天）", systemImage: "calendar")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
+
         case .year:
             let other = snapshot(type == .expense ? .income : .expense, offset, now)
             let expense = type == .expense ? data : other
             let income = type == .income ? data : other
-            if expense.periodTransactions.isEmpty && income.periodTransactions.isEmpty {
-                ContentUnavailableView("该年暂无收支记录", systemImage: "chart.xyaxis.line")
-            } else {
-                Text("收支趋势").font(.headline)
-                AnalyticsPlot(period: .year, primary: expense.buckets, secondary: income.buckets,
-                              color: colors.expense) { monthDate = $0 }
-                annualReview(expense, income, now)
+
+            Section("收支趋势") {
+                if expense.periodTransactions.isEmpty && income.periodTransactions.isEmpty {
+                    ContentUnavailableView("该年暂无收支记录", systemImage: "chart.xyaxis.line")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                } else {
+                    AnalyticsPlot(
+                        period: .year,
+                        primary: expense.buckets,
+                        secondary: income.buckets,
+                        color: colors.expense
+                    ) { monthDate = $0 }
+                    .id("year-\(offset)-\(type.rawValue)")
+                    .padding(.vertical, 4)
+                }
+            }
+
+            if !(expense.periodTransactions.isEmpty && income.periodTransactions.isEmpty) {
+                annualReviewSection(expense, income, now)
             }
         }
     }
 
     @ViewBuilder
-    private func annualReview(_ expense: AnalyticsSnapshot, _ income: AnalyticsSnapshot, _ now: Date) -> some View {
+    private func annualReviewSection(_ expense: AnalyticsSnapshot, _ income: AnalyticsSnapshot, _ now: Date) -> some View {
         let active = expense.buckets.indices.filter { i in
             let e = expense.buckets[i]
             let r = income.buckets[i]
             return e.startDate <= now && (e.count > 0 || e.amountCents != 0 || r.count > 0)
         }
         if !active.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("年度回顾").font(.headline)
+            Section("年度回顾") {
                 if let high = active.max(by: { expense.buckets[$0].amountCents < expense.buckets[$1].amountCents }),
                    expense.buckets[high].amountCents > 0 {
                     reviewLink("净支出最高", expense.buckets[high], expense.buckets[high].amountCents)
@@ -301,49 +491,105 @@ struct AnalyticsScreen: View {
                     reviewLink("有记录月份中结余最高", expense.buckets[best], balances[best])
                 }
                 LabeledContent("月均净支出", value: amount(expense.averageCents))
+                    .font(.subheadline)
+                    .monospacedDigit()
                 if let tx = expense.topTransactions.first {
-                    Button { onSelectTransaction(tx) } label: {
-                        LabeledContent("最大单笔支出", value: amount(tx.amountCents))
-                    }.buttonStyle(.plain)
+                    Button {
+                        onSelectTransaction(tx)
+                    } label: {
+                        HStack {
+                            Text("最大单笔支出")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(amount(tx.amountCents))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .font(.subheadline)
+                    }
+                    .buttonStyle(.plain)
                 }
-            }.font(.subheadline)
+            }
         }
     }
 
     private func reviewLink(_ label: String, _ bucket: TrendBucket, _ cents: Int64) -> some View {
-        Button { monthDate = bucket.startDate } label: {
-            LabeledContent(label, value: "\(bucket.label) · \(amount(cents))")
-        }.buttonStyle(.plain)
+        Button {
+            monthDate = bucket.startDate
+        } label: {
+            HStack {
+                Text(label)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text("\(bucket.label) · \(amount(cents))")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .font(.subheadline)
+        }
+        .buttonStyle(.plain)
     }
 
     private func openDay(_ date: Date, _ data: AnalyticsSnapshot) {
         guard date <= Date() else { return }
         let records = data.periodTransactions.filter { Calendar.current.isDate($0.timestamp, inSameDayAs: date) }
-        detail = AnalyticsDetail(title: Formatters.formatDayHeader(date: date) + " · " + metric,
-                                 records: records, timeline: true)
+        detail = AnalyticsDetail(
+            title: Formatters.formatDayHeader(date: date) + " · " + metric,
+            records: records,
+            timeline: true
+        )
     }
 
-    private func timeline(_ records: [TransactionSnapshot], showDate: Bool = false,
-                          select: @escaping (TransactionSnapshot) -> Void) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            if records.isEmpty {
-                ContentUnavailableView("暂无\(metric)记录", systemImage: "tray")
-            } else {
-                let total = records.reduce(Int64.zero) { $0 + ($1.type == .refund ? -$1.amountCents : $1.amountCents) }
-                LabeledContent("\(records.count) 条记录", value: amount(total)).font(.subheadline).padding(.bottom, 10)
-                ForEach(records) { tx in
-                    Button { select(tx) } label: {
-                        HStack(spacing: 12) {
-                            if !showDate {
-                                Rectangle().fill(.quaternary).frame(width: 2)
-                                    .overlay { Circle().fill(tint).frame(width: 8, height: 8) }
-                            }
-                            TransactionRowView(tx: tx, category: CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories),
-                                               privacyBlur: hidden, tagColor: preferences.tagColor(for:), showDate: showDate)
-                                .padding(.vertical, 9)
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+    @ViewBuilder
+    private func dayTimelineSection(_ records: [TransactionSnapshot], select: @escaping (TransactionSnapshot) -> Void) -> some View {
+        let total = records.reduce(Int64.zero) { $0 + ($1.type == .refund ? -$1.amountCents : $1.amountCents) }
+        Section {
+            timelineRows(records, showDate: false, select: select)
+        } header: {
+            if !records.isEmpty {
+                HStack {
+                    Text("\(records.count) 条记录")
+                    Spacer()
+                    Text(amount(total)).monospacedDigit()
                 }
+                .textCase(nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func timelineRows(_ records: [TransactionSnapshot], showDate: Bool = false,
+                              select: @escaping (TransactionSnapshot) -> Void) -> some View {
+        if records.isEmpty {
+            ContentUnavailableView("暂无\(metric)记录", systemImage: "tray")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        } else {
+            ForEach(records) { tx in
+                Button { select(tx) } label: {
+                    HStack(spacing: 10) {
+                        if !showDate {
+                            Circle()
+                                .fill(tint)
+                                .frame(width: 7, height: 7)
+                        }
+                        TransactionRowView(
+                            tx: tx,
+                            category: CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories),
+                            privacyBlur: hidden,
+                            tagColor: preferences.tagColor(for:),
+                            showDate: showDate
+                        )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }

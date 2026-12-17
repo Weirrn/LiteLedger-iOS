@@ -97,3 +97,34 @@
 月视图用 periodTransactions 逐日汇总，旧五天分组不变。洞察只比较两个月共同天数内均有记录的分类，选净额变化绝对值最大的一项。未记支出天数从月内首笔支出起算，跳过今天和未来。年度回顾只在有记录的月份中比较结余。月视图模式使用 analytics.showCumulative 保存。商户仍用未扣退款的支出，界面注明口径。
 
 默认 Intel 构建长时间停留在测试阶段，使用同一提交在 macos-15 执行[云端构建](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50016202657)，成功后请求取消重复任务。模拟器日志显示初次存储恢复成功，17 项测试零失败。未签名 Release IPA 已核对主程序和 Widget、通过 USB 传入 AltLoad 并读回比对一致。尚未重签安装。下一步真机复核主题、隐私、字号、长短月、图表选点、下钻与返回位置以及上轮交互清单，验收后合并生效规则。
+
+## 底部可收缩导航栏、统计风格统一与设置页重构（2026-12-17）
+
+状态：源码已完成并通过本地静态检查，待 macOS / GitHub Actions 构建单测与真机验收（基线 `6b73590`）。不修改 SwiftData 模型、Android Schema v4 备份契约、Keychain 与权限声明；仅在 `PreferencesStore` 新增轻量 `lastBackupDate`（UserDefaults）用于真实备份后展示状态。
+
+### 目标与规则
+
+- **底部导航与双记账入口**：
+  - 保留原生 `TabView` 作为 4 个 Tab 独立 `NavigationStack` 与滚动位置容器，隐藏系统 `.tabBar`，在 `RootTabView` 底部挂载单行自定义 `FloatingLedgerBottomBar`（iOS 26 使用 `GlassEffectContainer` + `.glassEffect`，iOS 18 回退 `.regularMaterial`）。
+  - 左侧 4-Tab 胶囊自适应宽度（右侧固定 `44 + 8 + 50 = 102pt` + `10pt` 间距，兼容 375/390/430pt）；上滑累计 >= 36pt 收缩为左下角 `50×50pt` 单图标，下滑累计 >= 28pt、触顶 24pt 内或点击收缩图标平滑展开；触底 24pt 锁定状态且 220ms 冷却防抖；右侧「识图 + 手动记账」全程坐标不动。
+  - 单击 `+` 直达 `RecordEntrySheet(.manual)`，长按提供已有模板快记 / 记借还 / 账单导入；单击识图直弹系统 `PhotosPicker` 选图并自动识别，长按提供已有拍照识别 / 打开识图页；不添加未实现功能的虚假入口。
+  - 移除明细页底部旧悬浮条及预算页顶部重复 `+`；4 个主页面统一保留底部双入口与安全底距，撤销 Toast 避让底部控件。
+- **统计页风格统一**：顶层「统计」Tab 改为 `List(.insetGrouped)` + `.large` 大标题（下钻「月统计」保持 `.inline`），首卡对齐明细/预算 Hero Card（周期切换 + 右上角隐私眼睛 + `HeroAmountText`），分类进度条统一改用 `BudgetProgressBar`。
+- **设置页信息架构重构**：顶部实用名片展示流水/借还计数与条件化「最近备份时间」（仅实际导出 JSON 备份成功后显示）；主列表重组为「快捷记账（含 AI 与识图、快捷指令与操作按钮说明、高频模板）」「自动化」「账本管理（含借还往来跳转）」「外观与体验（收进独立二级页，释放首屏）」「隐私与安全」「数据管理」「数据维护与关于」，不放置未实现的虚假开关。
+
+### 实施与实测
+
+- [x] 新增 `ios/LiteLedger/Features/Components/FloatingLedgerBottomBar.swift`（`BottomBarScrollController`、`FloatingLedgerBottomBar`、`observeBottomBarScroll`、iOS 26 Liquid Glass 与 iOS 18 Material 回退）
+- [x] 更新 `RootTabView.swift`、`ReceiptScanSheet.swift` 接入自定义底部浮层、系统 `PhotosPicker` 选图直达识别与长按拍照识别、撤销提示避让
+- [x] 更新 `LedgerScreen.swift`、`BudgetAndLoansScreen.swift` 移除顶部/底部重复记账入口，接入滚动收缩监听、搜索键盘避让与二级页 TabBar 隐藏
+- [x] 更新 `AnalyticsScreen.swift`、`AnalyticsRanks.swift` 统一 `.insetGrouped` 分组卡片、大标题、首卡隐私眼睛对齐与 `BudgetProgressBar`
+- [x] 更新 `PreferencesStore.swift`、`SettingsScreen.swift` 完成 8 分组架构重构、外观二级页收纳、快捷指令引导页及条件化备份时间记录
+- [x] 本地静态验证：9 个变更 Swift 文件通过词法级括号/字符串平衡与行尾空白检查；全局调用点检索匹配无遗漏；`git diff --check` 无冲突/空白报错（注：未包含 Swift 编译器类型与 SDK 签名验证）
+- [ ] XcodeGen 生成、Swift 6 编译、`LiteLedgerTests` 模拟器单测及真机验收（375/390/430pt 宽度、快速滚动防抖、切换 Tab 保留滚动位置、直选照片识图、长按菜单、浅色/深色与 5 套主题、设置页导出备份后状态显示）
+
+### 当前交接
+
+- 最近检查点：2026-12-17，Git 基线 `6b73590`（均保留在本地工作区，未提交）。正式变更含新增 `FloatingLedgerBottomBar.swift` 及 8 个已修改 Swift 文件，以及项目初始化协作文档（`AGENTS.md` 等）。
+- 已验证：本地交互式 HTML 预览（`.work/ui-preview/bottom-nav-preview.html`）、静态四联预览图、9 个 Swift 文件静态词法与调用点检查、`git diff --check`。
+- 未完成或受阻：Windows 环境无 Xcode / `xcodegen`，尚未执行编译与 `LiteLedgerTests` 单元测试及真机交互实测。
+- 下一步：确认工作区改动后推送或交由 macOS / `.github/workflows/ios-build.yml` 执行 `xcodegen generate` + 模拟器单测 + 无签名 IPA 构建，随后在真机核对滚动收缩、直选照片识图、统计样式统一与设置页备份状态。

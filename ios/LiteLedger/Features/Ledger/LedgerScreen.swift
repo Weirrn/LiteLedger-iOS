@@ -37,8 +37,6 @@ struct LedgerScreen: View {
     @Binding var selectedYear: Int
     @Binding var selectedMonth: Int
 
-    let onOpenQuickRecord: () -> Void
-    let onOpenScanReceipt: () -> Void
     let onOpenImportBills: () -> Void
     let onOpenTemplates: () -> Void
     let onOpenLoanRecord: () -> Void
@@ -49,10 +47,10 @@ struct LedgerScreen: View {
     let onRequestRefund: (TransactionSnapshot) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.bottomBarController) private var bottomBarController
     @State private var filter = TransactionSearchFilter()
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var compactActions = false
     @State private var showFilterSheet = false
     @State private var deleteFeedbackTrigger = false
 
@@ -194,15 +192,12 @@ struct LedgerScreen: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
-        .onScrollGeometryChange(for: Int.self) { geometry in
-            Int(max(0, geometry.contentOffset.y + geometry.contentInsets.top) / 60)
-        } action: { old, new in
-            compactActions = new > old && new >= 2
+        .observeBottomBarScroll(for: .ledger)
+        .onChange(of: searchFocused) { _, focused in
+            bottomBarController?.isHiddenForKeyboard = focused
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !searchFocused {
-                recordActions
-            }
+        .onDisappear {
+            bottomBarController?.isHiddenForKeyboard = false
         }
         .navigationTitle("明细")
         .navigationBarTitleDisplayMode(.large)
@@ -332,38 +327,6 @@ struct LedgerScreen: View {
         .labelStyle(.iconOnly)
         .buttonStyle(.borderless)
         .frame(minWidth: 44, minHeight: 44)
-    }
-
-    private var recordActions: some View {
-        HStack(spacing: 8) {
-            Button(action: onOpenQuickRecord) {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                    if !compactActions { Text("记一笔") }
-                }
-                .frame(minWidth: 22, minHeight: 30)
-            }
-            .ledgerAction()
-            .accessibilityLabel("记一笔")
-            .contextMenu {
-                Button("模板快记", systemImage: "bolt.fill", action: onOpenTemplates)
-                Button("记借还", systemImage: "arrow.left.arrow.right", action: onOpenLoanRecord)
-                Button("识图", systemImage: "doc.viewfinder", action: onOpenScanReceipt)
-            }
-            if !compactActions {
-                Button(action: onOpenScanReceipt) {
-                    Label("识图", systemImage: "doc.viewfinder")
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 22, minHeight: 30)
-                }
-                .ledgerAction(prominent: false)
-            }
-        }
-        .font(.headline)
-        .controlSize(.large)
-        .groupedLedgerActions()
-        .padding(.vertical, 6)
-        .animation(reduceMotion ? nil : .snappy, value: compactActions)
     }
 
     private var monthHeroCard: some View {

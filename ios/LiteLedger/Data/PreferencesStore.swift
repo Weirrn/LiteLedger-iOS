@@ -16,6 +16,7 @@ final class PreferencesStore {
         static let expenseCategoryOrder = "pref_expense_category_order_json"
         static let incomeCategoryOrder = "pref_income_category_order_json"
         static let billTags = "pref_bill_tags_json"
+        static let lastBackupTimestamp = "pref_last_backup_timestamp"
     }
 
     private let defaults: UserDefaults
@@ -60,6 +61,16 @@ final class PreferencesStore {
         didSet { Self.encode(billTags, forKey: Keys.billTags, in: defaults) }
     }
 
+    var lastBackupDate: Date? {
+        didSet {
+            if let lastBackupDate {
+                defaults.set(lastBackupDate.timeIntervalSince1970, forKey: Keys.lastBackupTimestamp)
+            } else {
+                defaults.removeObject(forKey: Keys.lastBackupTimestamp)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
@@ -79,6 +90,11 @@ final class PreferencesStore {
             self.billTags = Self.decode([BillTagDef].self, forKey: Keys.billTags, in: defaults) ?? []
         } else {
             self.billTags = BillTagDef.defaults
+        }
+        if let ts = defaults.object(forKey: Keys.lastBackupTimestamp) as? Double, ts > 0 {
+            self.lastBackupDate = Date(timeIntervalSince1970: ts)
+        } else {
+            self.lastBackupDate = nil
         }
     }
 

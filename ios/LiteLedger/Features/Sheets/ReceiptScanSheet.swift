@@ -13,8 +13,11 @@ struct ReceiptScanSheet: View {
     let preferences: PreferencesStore
     let aiConfigStore: AiConfigStore
     let onOpenAiSettings: () -> Void
+    var initialImageData: Data? = nil
+    var autoOpenCamera: Bool = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var didHandleInitialInput = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var previewImage: UIImage?
     @State private var previewImageData: Data?
@@ -295,6 +298,17 @@ struct ReceiptScanSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                }
+            }
+            .task {
+                guard !didHandleInitialInput else { return }
+                didHandleInitialInput = true
+                if let initialImageData, let image = UIImage(data: initialImageData) {
+                    previewImage = image
+                    previewImageData = initialImageData
+                    runRecognition(image: image, data: initialImageData, forceCloud: false)
+                } else if autoOpenCamera && UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    showCamera = true
                 }
             }
             .onChange(of: selectedPhotoItem) { _, newItem in

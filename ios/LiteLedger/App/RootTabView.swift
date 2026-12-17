@@ -1,10 +1,31 @@
+import PhotosUI
 import SwiftUI
 
-enum AppTab: Hashable {
+enum AppTab: String, CaseIterable, Hashable, Identifiable, Sendable {
     case ledger
     case budget
     case analytics
     case settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ledger: return "明细"
+        case .budget: return "预算"
+        case .analytics: return "统计"
+        case .settings: return "设置"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .ledger: return "list.bullet.rectangle"
+        case .budget: return "wallet.bifold"
+        case .analytics: return "chart.bar"
+        case .settings: return "gearshape"
+        }
+    }
 }
 
 enum ActiveSheet: Identifiable {
@@ -15,7 +36,7 @@ enum ActiveSheet: Identifiable {
     case customCategories
     case paymentMethods
     case tagManagement
-    case scanReceipt
+    case scanReceipt(token: UUID = UUID(), initialImageData: Data? = nil, autoOpenCamera: Bool = false)
     case aiSettings
     case importBills
 
@@ -28,7 +49,7 @@ enum ActiveSheet: Identifiable {
         case .customCategories: return "custom_categories"
         case .paymentMethods: return "payment_methods"
         case .tagManagement: return "tag_management"
-        case .scanReceipt: return "scan_receipt"
+        case .scanReceipt(let token, _, _): return "scan_receipt_\(token.uuidString)"
         case .aiSettings: return "ai_settings"
         case .importBills: return "import_bills"
         }
@@ -47,19 +68,20 @@ struct RootTabView: View {
     @State private var selectedYear: Int = Calendar.current.component(.year, from: Date())
     @State private var selectedMonth: Int = Calendar.current.component(.month, from: Date())
     @State private var activeSheet: ActiveSheet?
+    @State private var bottomBarController = BottomBarScrollController()
+    @State private var showQuickPhotoPicker = false
+    @State private var quickPickedPhotoItem: PhotosPickerItem?
     private let router = AppNavigationRouter.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("明细", systemImage: "list.bullet.rectangle", value: AppTab.ledger) {
+            Tab(AppTab.ledger.title, systemImage: AppTab.ledger.systemImage, value: AppTab.ledger) {
                 navigation {
                     LedgerScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
                         selectedYear: $selectedYear,
                         selectedMonth: $selectedMonth,
-                        onOpenQuickRecord: { activeSheet = .record(.manual) },
-                        onOpenScanReceipt: { activeSheet = .scanReceipt },
                         onOpenImportBills: { activeSheet = .importBills },
                         onOpenTemplates: { activeSheet = .templates },
                         onOpenLoanRecord: { activeSheet = .record(.loan) },
@@ -67,6 +89,7 @@ struct RootTabView: View {
                         onOpenBudgetTab: {
                             budgetSubTab = .budget
                             selectedTab = .budget
+                            bottomBarController.onTabChanged(to: .budget)
                         },
                         onCopyTransaction: { activeSheet = .record(.manual, copy: $0) },
                         onSelectTransaction: { tx, edit in
@@ -79,7 +102,7 @@ struct RootTabView: View {
                 }
             }
 
-            Tab("预算", systemImage: "wallet.bifold", value: AppTab.budget) {
+            Tab(AppTab.budget.title, systemImage: AppTab.budget.systemImage, value: AppTab.budget) {
                 navigation {
                     BudgetAndLoansScreen(
                         ledgerStore: ledgerStore,
@@ -87,13 +110,12 @@ struct RootTabView: View {
                         subTab: $budgetSubTab,
                         selectedYear: $selectedYear,
                         selectedMonth: $selectedMonth,
-                        onOpenNewLoan: { activeSheet = .record(.loan) },
-                        onOpenQuickRecord: { activeSheet = .record(.manual) }
+                        onOpenNewLoan: { activeSheet = .record(.loan) }
                     )
                 }
             }
 
-            Tab("统计", systemImage: "chart.bar", value: AppTab.analytics) {
+            Tab(AppTab.analytics.title, systemImage: AppTab.analytics.systemImage, value: AppTab.analytics) {
                 navigation {
                     AnalyticsScreen(
                         ledgerStore: ledgerStore,
@@ -105,24 +127,76 @@ struct RootTabView: View {
                 }
             }
 
-            Tab("设置", systemImage: "gearshape", value: AppTab.settings) {
+            Tab(AppTab.settings.title, systemImage: AppTab.settings.systemImage, value: AppTab.settings) {
                 navigation {
                     SettingsScreen(
                         ledgerStore: ledgerStore,
                         preferences: preferencesStore,
                         themeStore: themeStore,
+                        aiConfigStore: aiConfigStore,
                         onOpenAiSettings: { activeSheet = .aiSettings },
                         onOpenCustomCategories: { activeSheet = .customCategories },
                         onOpenPaymentMethods: { activeSheet = .paymentMethods },
                         onOpenTagManagement: { activeSheet = .tagManagement },
                         onOpenQuickTemplates: { activeSheet = .templates },
                         onOpenRecurring: { activeSheet = .recurring },
-                        onOpenBillImport: { activeSheet = .importBills }
+                        onOpenBillImport: { activeSheet = .importBills },
+                        onOpenLoans: {
+                            budgetSubTab = .loans
+                            selectedTab = .budget
+                            bottomBarController.onTabChanged(to: .budget)
+                        }
                     )
                 }
             }
         }
-        .ledgerTabBehavior(reduceMotion: reduceMotion)
+        .environment(\.bottomBarController, bottomBarController)
+        .environment(\.activeAppTab, selectedTab)
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 4) {
+                if let toast = ledgerStore.toastMessage {
+                    UndoToastOverlay(
+                        toast: toast,
+                        onUndo: { ledgerStore.undoToast(id: toast.id) },
+                        onDismiss: { ledgerStore.toastMessage = nil }
+                    )
+                }
+
+                FloatingLedgerBottomBar(
+                    selectedTab: $selectedTab,
+                    controller: bottomBarController,
+                    primaryButtonFill: themeStore.brandSeed.lightAccent,
+                    onQuickRecord: { activeSheet = .record(.manual) },
+                    onQuickScanPhoto: { showQuickPhotoPicker = true },
+                    onQuickScanCamera: {
+                        activeSheet = .scanReceipt(autoOpenCamera: true)
+                    },
+                    onOpenScanSheet: {
+                        activeSheet = .scanReceipt()
+                    },
+                    onOpenTemplates: { activeSheet = .templates },
+                    onOpenLoanRecord: { activeSheet = .record(.loan) },
+                    onOpenImportBills: { activeSheet = .importBills }
+                )
+            }
+            .animation(reduceMotion ? nil : .snappy, value: ledgerStore.toastMessage?.id)
+        }
+        .photosPicker(
+            isPresented: $showQuickPhotoPicker,
+            selection: $quickPickedPhotoItem,
+            matching: .images
+        )
+        .onChange(of: quickPickedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                defer { quickPickedPhotoItem = nil }
+                if let data = try? await newItem.loadTransferable(type: Data.self), !data.isEmpty {
+                    activeSheet = .scanReceipt(initialImageData: data, autoOpenCamera: false)
+                } else {
+                    ledgerStore.showToast("无法读取所选图片，请重试")
+                }
+            }
+        }
         .sheet(item: $activeSheet) { sheet in
             sheetView(for: sheet)
         }
@@ -150,16 +224,7 @@ struct RootTabView: View {
     private func navigation<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         NavigationStack {
             content()
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if let toast = ledgerStore.toastMessage {
-                        UndoToastOverlay(
-                            toast: toast,
-                            onUndo: { ledgerStore.undoToast(id: toast.id) },
-                            onDismiss: { ledgerStore.toastMessage = nil }
-                        )
-                    }
-                }
-                .animation(reduceMotion ? nil : .snappy, value: ledgerStore.toastMessage?.id)
+                .toolbar(.hidden, for: .tabBar)
         }
     }
 
@@ -213,14 +278,16 @@ struct RootTabView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
 
-        case .scanReceipt:
+        case .scanReceipt(_, let initialImageData, let autoOpenCamera):
             ReceiptScanSheet(
                 ledgerStore: ledgerStore,
                 preferences: preferencesStore,
                 aiConfigStore: aiConfigStore,
                 onOpenAiSettings: {
                     activeSheet = .aiSettings
-                }
+                },
+                initialImageData: initialImageData,
+                autoOpenCamera: autoOpenCamera
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -273,13 +340,15 @@ struct RootTabView: View {
         case .quickRecord:
             activeSheet = .record(.manual)
         case .quickScan:
-            activeSheet = .scanReceipt
+            activeSheet = .scanReceipt()
         case .budget:
             budgetSubTab = .budget
             selectedTab = .budget
+            bottomBarController.onTabChanged(to: .budget)
         case .loans:
             budgetSubTab = .loans
             selectedTab = .budget
+            bottomBarController.onTabChanged(to: .budget)
         case .templates:
             activeSheet = .templates
         }

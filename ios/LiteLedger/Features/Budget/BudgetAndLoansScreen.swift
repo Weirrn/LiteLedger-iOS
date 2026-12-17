@@ -13,7 +13,6 @@ struct BudgetAndLoansScreen: View {
     @Binding var selectedYear: Int
     @Binding var selectedMonth: Int
     let onOpenNewLoan: () -> Void
-    let onOpenQuickRecord: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showAllCategories = false
@@ -93,15 +92,9 @@ struct BudgetAndLoansScreen: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(16)
+        .observeBottomBarScroll(for: .budget)
         .navigationTitle("预算")
         .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: onOpenQuickRecord) {
-                    Label("记一笔", systemImage: "plus")
-                }
-            }
-        }
         .onChange(of: monthKey) {
             showAllCategories = false
             showForecast = false
@@ -111,6 +104,9 @@ struct BudgetAndLoansScreen: View {
             set: { subTab = $0 ? .loans : .budget }
         )) {
             List { loanSections }
+                .listStyle(.insetGrouped)
+                .observeBottomBarScroll(for: .budget)
+                .toolbar(.hidden, for: .tabBar)
                 .navigationTitle("借还往来")
                 .sheet(item: $repayingLoan) { loan in
                     LoanRepaymentSheet(
