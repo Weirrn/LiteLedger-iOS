@@ -31,9 +31,9 @@
 
 ## 截图评审后的 UI 微调
 
-状态：源码已修改，待静态解析及 iOS 构建/真机验收。
+状态：构建与单测通过，IPA 已传至手机，待真机界面验收。
 
-基线：3cbc73a（2026-12-16）。本轮只在既有原生 UI 升级基础上做小步调整，不覆盖工作区已有文件；数据模型、金额计算、备份格式和权限均未改。
+基线：3cbc73a（2026-12-16），发布提交：1715a53。本轮只在既有原生 UI 升级基础上做小步调整，不覆盖工作区已有文件；数据模型、金额计算、备份格式和权限均未改。
 
 ### 已实施
 
@@ -50,6 +50,49 @@
 ### 验收与交接
 
 - [x] Tree-sitter Swift 语法解析本轮修改文件（`LedgerScreen.swift`、`BudgetAndLoansScreen.swift` 均 `has_error=False`）。
-- [ ] iOS 构建/测试（Windows 环境无 Xcode，需 macOS CI 或开发机执行）。
+- [x] iOS 构建/测试：[Actions 49776782609](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/49776782609) 在模拟器执行 `LiteLedgerTests` 共 12 项全部通过（0 失败），真机 Release 构建与无签名 IPA 打包成功（含主应用与 Widget）。
 - [ ] 真机检查明细「收支差额」文案、预算实际/预测金额、隐藏金额模式、动态字体和底部 Tab 滚动边界。
-- 当前未提交改动仅涉及 LedgerScreen.swift、BudgetAndLoansScreen.swift 与本记录；未提交、未暂存、未清理既有 .work 和仓库文件。
+- 2026-12-16 交接：已提交推送 `1715a53` 至 `origin/main`；产物保存于 `ios/build/LiteLedger-1715a53-unsigned.ipa`（未纳入版本控制），并已传至手机 LiveContainer `/Documents/LiteLedger-1715a53-unsigned.ipa`（3,811,124 字节）。本地仅保留本交接文档更新及原有未追踪文件。下一步在手机 LiveContainer 导入该 IPA 并做真机界面验收。
+
+## 2026-12-17 明细、预算与快速记账
+
+状态为源码已改，待构建、单测与真机验收。基线 e8298cf，沿用上轮本地交接记录。
+
+### 目标与决定
+
+- 明细突出月净支出，普通流水两行，保留特殊类型、附件及详情。将常用记账和识图放到底部安全区，方便单手操作。月份选择复用同一控件。
+- 预算优先展示剩余额度与含今天的日均可用。实际超支和预测风险分色，预测按需展开，未设限分类默认仅推荐支出靠前的三项。保留四个标签页和借还路由。
+- 手工录入用支出、收入、借还单层切换和系统键盘，保留现有分类排序、草稿保护及校验，低频项折叠并显示已填摘要。沿用既有计算、存储、权限和主题。
+- 验收用合成数据覆盖切月与回本月、筛选、预算入口、无预算、恰好用完、预测和实际超支、隐藏金额、分类展开、收支切换、垫付和借还保存、附件、键盘顺序、动态字体与滚动边界。
+
+### 实施与实测
+
+- [x] 明细和月选择（源码）
+- [x] 预算与分类（源码）
+- [x] 记账面板与标签（源码）
+- [x] 账单长按与撤销（源码）。首轮七个视图文件语法解析通过。复查发现删除恢复遗漏商户、标签。普通新增用保存快照比对后撤销，分拆垫付和借还涉及关联记录，排除在单笔撤销之外。复制创建可编辑草稿，不复用票据及关联关系。仅调整内存提示及已有账单操作，SwiftData 模型、备份、权限都沿用现状，无迁移脚本生成或执行。
+- [x] 本地静态检查。Tree-sitter Swift 解析 9 个应用源码文件及 1 个测试文件，均无语法错误。git diff --check 通过，另查新测试文件行尾空白。
+- [ ] Xcode 构建、单测和设备交互验收。新增 LedgerUndoTests 两项用例，验证删除恢复完整且幂等、编辑后过期撤销保护以及普通新增撤销。内存测试账本跳过 Widget 快照写入。
+
+### 当前交接
+
+2026-12-17，Git 基线 e8298cf。未提交改动包括本记录（含上轮交接）、ios/LiteLedger 下 App/RootTabView、Data/LedgerStore、Features 下 Ledger/LedgerScreen、Budget/BudgetAndLoansScreen、Components/CommonLedgerViews、LedgerControls、TransactionExtraFields、Sheets/RecordEntrySheet、TransactionDetailSheet，以及新增 ios/LiteLedgerTests/LedgerUndoTests.swift。保留既有未追踪文件，未新增临时文件。
+
+本地静态检查见上。Windows 缺少 Xcode，下一步在 macOS 用 XcodeGen 生成工程并运行 LiteLedgerTests，验证 iOS 18 与 26 的键盘、标签栏安全区、借还深链与还款、长按复制和撤销。用常规字号核实首屏账单数、键盘弹出时的可见分类，再检查大字号、深色模式和减少动态效果。验证通过后合并生效规则。
+
+## 统计分周期改版（2026-12-17，源码已实现，待 Apple 平台验收）
+
+用户已确认按查账目的区分四个周期。保留 AnalyticsSnapshot 净支出、退款、收入和借还隔离规则。日用时间线，周用七柱和日均线，月默认周一起始热力日历，可切换并记住累计趋势，年用双线和分类环图。月年同屏显示收支结余。仅由本地记录计算少量可核对的观察，缺少记录不推断实际消费。保留分类、商户、大额和异常提示，隐私模式遮挡金额和图形。仅新增本机展示偏好，无模型、备份、接口或权限变更，无迁移脚本。
+
+- [x] 以现有快照生成逐日净额、累计值、跨期比较和下钻日期，覆盖退款、闰月和跨年。
+- [x] 分周期视图和联动（源码），年进月，周/月进日，账单进入已有详情。禁止进入未来，返回保留上层状态。
+- [x] 本地静态检查。通过 .work/swift-check 已有 Tree-sitter Swift 解析 4 个统计文件和 LedgerCalculatorTests.swift，均无语法节点错误或行尾空白。git diff --check 通过。静态解析不验证 Swift 类型和 SDK 接口。
+- [ ] Xcode 构建及测试，核实空账本、隐私、字号、主题、滑动选点与返回位置。
+
+### 当前交接
+
+2026-12-17，基线 e8298cf，暂存区为空。保留上轮未提交文件（见上节）。本轮修改本记录、ios/LiteLedger/Features/Analytics/AnalyticsScreen.swift 和 ios/LiteLedgerTests/LedgerCalculatorTests.swift，新增同一统计目录下的 AnalyticsCharts.swift、AnalyticsRanks.swift、AnalyticsSeries.swift，均未提交。无新增临时文件。
+
+月视图用 periodTransactions 逐日汇总，旧五天分组不变。洞察只比较两个月共同天数内均有记录的分类，选净额变化绝对值最大的一项。未记支出天数从月内首笔支出起算，跳过今天和未来。年度回顾只在有记录的月份中比较结余。月视图模式使用 analytics.showCumulative 保存。商户仍用未扣退款的支出，界面注明口径。
+
+Windows 无 swiftc、Xcode 和 iOS SDK，未编译或执行单测。下一步按 docs/development.md 在 macOS 生成工程，运行 LiteLedgerTests，重点检查 LedgerCalculatorTests 新增三例（闰月净额和收入隔离、零净额与未记日期、跨年同期和偏移）。真机复核深浅主题、隐私、动态字号、累计线长短月、图表滑动与纵向滚动、年选月后收入模式保留、日期弹层转账单详情及返回位置。

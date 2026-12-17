@@ -8,7 +8,7 @@ enum AppTab: Hashable {
 }
 
 enum ActiveSheet: Identifiable {
-    case record(RecordEntryMode)
+    case record(RecordEntryMode, copy: TransactionSnapshot? = nil)
     case detail(TransactionSnapshot, initialEdit: Bool, initialRefund: Bool)
     case templates
     case recurring
@@ -21,7 +21,7 @@ enum ActiveSheet: Identifiable {
 
     var id: String {
         switch self {
-        case .record(let mode): return "record_\(mode.rawValue)"
+        case .record(let mode, let copy): return "record_\(mode.rawValue)_\(copy?.uid ?? "")"
         case .detail(let tx, let edit, let refund): return "detail_\(tx.uid)_\(edit)_\(refund)"
         case .templates: return "templates"
         case .recurring: return "recurring"
@@ -68,6 +68,7 @@ struct RootTabView: View {
                             budgetSubTab = .budget
                             selectedTab = .budget
                         },
+                        onCopyTransaction: { activeSheet = .record(.manual, copy: $0) },
                         onSelectTransaction: { tx, edit in
                             activeSheet = .detail(tx, initialEdit: edit, initialRefund: false)
                         },
@@ -127,7 +128,7 @@ struct RootTabView: View {
         }
         .task(id: ledgerStore.toastMessage?.id) {
             guard let toast = ledgerStore.toastMessage else { return }
-            try? await Task.sleep(for: .seconds(toast.undoSnapshot != nil ? 4.5 : 2.5))
+            try? await Task.sleep(for: .seconds(toast.undo != nil ? 4.5 : 2.5))
             guard !Task.isCancelled, ledgerStore.toastMessage?.id == toast.id else { return }
             ledgerStore.toastMessage = nil
         }
@@ -153,7 +154,7 @@ struct RootTabView: View {
                     if let toast = ledgerStore.toastMessage {
                         UndoToastOverlay(
                             toast: toast,
-                            onUndo: { ledgerStore.restoreDeletedTransaction($0) },
+                            onUndo: { ledgerStore.undoToast(id: toast.id) },
                             onDismiss: { ledgerStore.toastMessage = nil }
                         )
                     }
@@ -165,11 +166,12 @@ struct RootTabView: View {
     @ViewBuilder
     private func sheetView(for sheet: ActiveSheet) -> some View {
         switch sheet {
-        case .record(let mode):
+        case .record(let mode, let copy):
             RecordEntrySheet(
                 ledgerStore: ledgerStore,
                 preferences: preferencesStore,
                 initialMode: mode,
+                copy: copy,
                 defaultDate: defaultDateForSelectedMonth()
             )
             .presentationDetents([.large])

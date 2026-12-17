@@ -157,4 +157,64 @@ final class LedgerCalculatorTests: XCTestCase {
         XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("支付宝").mappedValue, "余额宝")
         XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("银行卡").mappedValue, "储蓄卡")
     }
+
+    private func monthlyStats(_ txs: [TransactionSnapshot], now: Date, offset: Int = 0,
+                              type: TransactionType = .expense) -> AnalyticsSnapshot {
+        LedgerCalculator.computeAnalytics(transactions: txs, period: .month, type: type,
+                                          periodOffset: offset, now: now, calendar: utcCalendar)
+    }
+
+    func testAnalyticsLeapMonthUsesNetDailyTotalsAndSeparatesIncome() {
+        let now = makeDate(year: 2024, month: 2, day: 29)
+        let first = makeDate(year: 2024, month: 2, day: 1)
+        let txs = [
+            makeTx(type: .expense, cents: 1000, date: first),
+            makeTx(type: .refund, cents: 300, date: first),
+            makeTx(type: .refund, cents: 900, date: now),
+            makeTx(type: .income, cents: 1200, date: now),
+            makeTx(type: .lend, cents: 500, date: now)
+        ]
+        let data = monthlyStats(txs, now: now)
+        let days = AnalyticsSeries.month(data, now: now, calendar: utcCalendar)
+        XCTAssertEqual(days.count, 29)
+        XCTAssertEqual(days.first?.cents, 700)
+        XCTAssertEqual(days.last?.cents, -900)
+        XCTAssertEqual(days.last?.cumulative, -200)
+        XCTAssertEqual(days.last?.cumulative, data.netExpenseCents)
+        let income = monthlyStats(txs, now: now, type: .income)
+        XCTAssertEqual(AnalyticsSeries.month(income, now: now, calendar: utcCalendar).last?.cumulative, 1200)
+    }
+
+    func testAnalyticsDaysExcludeFutureAndDoNotInferMissingHistory() {
+        let now = makeDate(year: 2026, month: 12, day: 17)
+        let date = makeDate(year: 2026, month: 12, day: 14)
+        let txs = [makeTx(type: .expense, cents: 500, date: date), makeTx(type: .refund, cents: 500, date: date)]
+        let days = AnalyticsSeries.month(monthlyStats(txs, now: now), now: now, calendar: utcCalendar)
+        XCTAssertEqual(days.filter(\.isFuture).count, 14)
+        XCTAssertTrue(days[13].hasRecords)
+        XCTAssertEqual(days[13].cents, 0)
+        XCTAssertFalse(days[14].hasRecords)
+        XCTAssertEqual(AnalyticsSeries.missingExpenseDays(days, now: now, calendar: utcCalendar), 2)
+        let empty = AnalyticsSeries.month(monthlyStats([], now: now), now: now, calendar: utcCalendar)
+        XCTAssertEqual(AnalyticsSeries.missingExpenseDays(empty, now: now, calendar: utcCalendar), 0)
+    }
+
+    func testAnalyticsCategoryChangeComparesMatchingDaysAcrossYears() {
+        let now = makeDate(year: 2026, month: 1, day: 5)
+        let prior = makeDate(year: 2025, month: 12, day: 5)
+        let txs = [
+            makeTx(type: .expense, cents: 1000, date: prior),
+            makeTx(type: .expense, cents: 9000, date: makeDate(year: 2025, month: 12, day: 6)),
+            makeTx(type: .expense, cents: 1500, date: now),
+            makeTx(type: .refund, cents: 200, date: now),
+            makeTx(type: .expense, cents: 8000, categoryId: "other", date: now)
+        ]
+        let change = AnalyticsSeries.largestChange(current: monthlyStats(txs, now: now),
+                                                   previous: monthlyStats(txs, now: now, offset: -1),
+                                                   through: 5, calendar: utcCalendar)
+        XCTAssertEqual(change?.delta, 300)
+        XCTAssertEqual(AnalyticsSeries.offset(to: prior, unit: .month, now: now, calendar: utcCalendar), -1)
+        XCTAssertEqual(AnalyticsSeries.offset(to: prior, unit: .day, now: now, calendar: utcCalendar), -31)
+        XCTAssertEqual(AnalyticsSeries.offset(to: now, unit: .month, now: prior, calendar: utcCalendar), 0)
+    }
 }

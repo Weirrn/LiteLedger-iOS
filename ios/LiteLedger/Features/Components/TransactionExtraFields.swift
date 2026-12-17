@@ -49,6 +49,7 @@ struct TagSelectionSectionContent: View {
     let preferences: PreferencesStore
     @Binding var selectedTags: [String]
     let onOpenManageTags: () -> Void
+    @State private var showAll = false
 
     private var allDisplayTagNames: [String] {
         var names = preferences.billTags.map(\.name)
@@ -70,8 +71,12 @@ struct TagSelectionSectionContent: View {
                         .font(.caption.weight(.semibold))
                 }
             } else {
+                let names = allDisplayTagNames
+                let visible = showAll ? names : names.enumerated().compactMap { index, name in
+                    index < 6 || selectedTags.contains(name) ? name : nil
+                }
                 TagFlowLayout(spacing: 8) {
-                    ForEach(allDisplayTagNames, id: \.self) { tagName in
+                    ForEach(visible, id: \.self) { tagName in
                         let isSelected = selectedTags.contains(tagName)
                         let color = preferences.tagColor(for: tagName)
                         Button {
@@ -92,27 +97,25 @@ struct TagSelectionSectionContent: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(
-                                isSelected ? color : color.opacity(0.12),
+                                isSelected ? Color.accentColor.opacity(0.14) : Color(.quaternarySystemFill),
                                 in: Capsule()
                             )
-                            .foregroundStyle(isSelected ? Color.white : color)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
-
-                    Button(action: onOpenManageTags) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.caption2.weight(.semibold))
-                            Text("管理")
-                                .font(.caption.weight(.medium))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
-                        .foregroundStyle(.secondary)
+                    if showAll || visible.count < names.count {
+                        Button(showAll ? "收起" : "更多") { showAll.toggle() }
+                            .font(.footnote)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .buttonStyle(.borderless)
                     }
-                    .buttonStyle(.plain)
+                    Button("管理标签", action: onOpenManageTags)
+                        .font(.footnote)
+                        .frame(minHeight: 44)
+                        .buttonStyle(.borderless)
                 }
             }
         }

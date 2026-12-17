@@ -143,7 +143,7 @@ struct TransactionRowView: View {
 
     private var amountColor: Color {
         switch tx.type {
-        case .expense: return financeColors.expense
+        case .expense: return .primary
         case .income: return financeColors.income
         case .refund: return financeColors.refund
         case .lend, .lendRepay, .borrow, .borrowRepay: return financeColors.loan
@@ -165,12 +165,6 @@ struct TransactionRowView: View {
         tx.displayTitle(categoryName: category.name)
     }
 
-    /// 仅当支付对象与备注同时存在时，备注独立占据第 2 行
-    private var independentNote: String? {
-        guard !tx.merchant.isEmpty && !tx.merchantNote.isEmpty else { return nil }
-        return tx.merchantNote
-    }
-
     /// 分类 + 支付方式组合文案（避免与主标题重复分类名）
     private var contextText: String {
         var parts: [String] = []
@@ -189,21 +183,10 @@ struct TransactionRowView: View {
             : Formatters.formatTime(date: tx.timestamp)
     }
 
-    private var hasThirdMetaRow: Bool {
-        let demotedContext = independentNote != nil && !contextText.isEmpty
-        return demotedContext || tx.source.badgeLabel != nil || !tx.tags.isEmpty
-    }
-
-    private var visibleTagLimit: Int {
-        let hasPrefixChip = (independentNote != nil && !contextText.isEmpty) || tx.source.badgeLabel != nil
-        return hasPrefixChip ? 2 : 3
-    }
-
     var body: some View {
-        HStack(alignment: hasThirdMetaRow ? .top : .center, spacing: 12) {
+        HStack(spacing: 12) {
             if !typeSize.isAccessibilitySize {
-                CategoryIconBadge(category: category, size: 40)
-                    .padding(.top, hasThirdMetaRow ? 1 : 0)
+                CategoryIconBadge(category: category, size: 36)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -239,20 +222,26 @@ struct TransactionRowView: View {
                     }
                 }
 
-                // 第 2 行：备注或分类支付方式（左） / 附件标记 + 时间（右）
-                HStack(alignment: .center, spacing: 8) {
-                    if let note = independentNote {
-                        Text(note)
-                            .font(.caption)
+                HStack(spacing: 6) {
+                    if !contextText.isEmpty {
+                        Text(contextText)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                            .truncationMode(.tail)
-                    } else if !contextText.isEmpty {
-                        Text(contextText)
+                    }
+                    if let first = tx.tags.first {
+                        Circle()
+                            .fill(tagColor(first))
+                            .frame(width: 5, height: 5)
+                        Text(first)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                        if tx.tags.count > 1 {
+                            Text("+\(tx.tags.count - 1)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     Spacer(minLength: 6)
@@ -271,50 +260,6 @@ struct TransactionRowView: View {
                     .fixedSize()
                 }
 
-                // 第 3 行（按需显示）：下沉的分类支付方式 / 非手动来源微标 / 轻量圆点标签
-                if hasThirdMetaRow {
-                    HStack(spacing: 5) {
-                        if independentNote != nil && !contextText.isEmpty {
-                            Text(contextText)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color(.quaternarySystemFill), in: Capsule())
-                        }
-
-                        if let sourceBadge = tx.source.badgeLabel {
-                            HStack(spacing: 2.5) {
-                                Image(systemName: tx.source.sfSymbol)
-                                    .font(.system(size: 9, weight: .semibold))
-                                Text(sourceBadge)
-                                    .font(.caption2.weight(.medium))
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.10), in: Capsule())
-                            .foregroundStyle(.tint)
-                            .fixedSize()
-                        }
-
-                        if !tx.tags.isEmpty {
-                            let limit = visibleTagLimit
-                            ForEach(tx.tags.prefix(limit), id: \.self) { name in
-                                TagChipView(name: name, color: tagColor(name), compact: true)
-                            }
-                            if tx.tags.count > limit {
-                                Text("+\(tx.tags.count - limit)")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.tertiary)
-                                    .fixedSize()
-                            }
-                        }
-                    }
-                    .padding(.top, 1)
-                }
-
                 if typeSize.isAccessibilitySize {
                     Text(signedAmountText)
                         .font(.system(.callout, design: .rounded).weight(.semibold))
@@ -330,10 +275,8 @@ struct TransactionRowView: View {
     }
 }
 
-/// 导航栏右上角原生记账入口（轻点记一笔，菜单提供识图/导入账单/模板/借还/周期）
+/// 导航栏中的其他记账方式
 struct QuickRecordToolbarMenu: ToolbarContent {
-    let onQuickRecord: () -> Void
-    let onScanReceipt: () -> Void
     let onImportBills: () -> Void
     let onOpenTemplates: () -> Void
     let onRecordLoan: () -> Void
@@ -342,9 +285,6 @@ struct QuickRecordToolbarMenu: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
-                Button(action: onScanReceipt) {
-                    Label("拍照 / 截图识图", systemImage: "doc.text.viewfinder")
-                }
                 Button(action: onImportBills) {
                     Label("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down")
                 }
@@ -363,11 +303,6 @@ struct QuickRecordToolbarMenu: ToolbarContent {
                     .font(.body)
             }
             .accessibilityLabel("更多记账方式")
-
-            Button(action: onQuickRecord) {
-                Image(systemName: "plus")
-            }
-            .accessibilityLabel("记一笔")
         }
     }
 }
@@ -378,7 +313,7 @@ struct UndoToastOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     let toast: ToastUndoMessage
-    let onUndo: (TransactionSnapshot) -> Void
+    let onUndo: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -390,11 +325,8 @@ struct UndoToastOverlay: View {
 
             Spacer(minLength: 4)
 
-            if let snap = toast.undoSnapshot {
-                Button {
-                    onUndo(snap)
-                    onDismiss()
-                } label: {
+            if toast.undo != nil {
+                Button(action: onUndo) {
                     Text("撤销").frame(minWidth: 44, minHeight: 44)
                 }
                 .font(.subheadline.weight(.semibold))

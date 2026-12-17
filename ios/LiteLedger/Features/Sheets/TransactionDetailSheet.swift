@@ -244,16 +244,7 @@ struct TransactionDetailSheet: View {
                 }
             )
         } header: {
-            HStack {
-                Text("标签（可选）")
-                Spacer()
-                Button("管理标签") {
-                    field = nil
-                    showTagManager = true
-                }
-                .font(.caption.weight(.semibold))
-                .textCase(nil)
-            }
+            Text("标签")
         }
 
         Section("票据附件（可选）") {

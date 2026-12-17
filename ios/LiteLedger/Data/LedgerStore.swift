@@ -39,7 +39,12 @@ enum LedgerStoreError: LocalizedError {
 struct ToastUndoMessage: Identifiable, Equatable {
     let id = UUID()
     let message: String
-    let undoSnapshot: TransactionSnapshot?
+    enum Undo: Equatable {
+        case restore(TransactionSnapshot)
+        case remove(TransactionSnapshot)
+    }
+
+    let undo: Undo?
 }
 
 /// 主业务数据仓储（@MainActor + SwiftData + 实时同步 Widget 快照）
@@ -84,8 +89,8 @@ final class LedgerStore {
         }
     }
 
-    func showToast(_ message: String, undo: TransactionSnapshot? = nil) {
-        toastMessage = ToastUndoMessage(message: message, undoSnapshot: undo)
+    func showToast(_ message: String, undo: ToastUndoMessage.Undo? = nil) {
+        toastMessage = ToastUndoMessage(message: message, undo: undo)
     }
 
     // MARK: - 记账与编辑
@@ -421,16 +426,38 @@ final class LedgerStore {
             }
             modelContext.delete(tx)
             saveAndRefresh()
-            if allowUndoToast { showToast("已删除账单", undo: snapshot) }
+            if allowUndoToast { showToast("已删除账单", undo: .restore(snapshot)) }
 
         default:
             modelContext.delete(tx)
             saveAndRefresh()
-            if allowUndoToast { showToast("已删除账单", undo: snapshot) }
+            if allowUndoToast { showToast("已删除账单", undo: .restore(snapshot)) }
         }
     }
 
-    func restoreDeletedTransaction(_ snapshot: TransactionSnapshot) {
+    func undoToast(id: UUID) {
+        guard let toast = toastMessage, toast.id == id, let undo = toast.undo else { return }
+        toastMessage = nil
+        switch undo {
+        case .restore(let snapshot):
+            guard fetchTransaction(uid: snapshot.uid) == nil else { return }
+            restoreDeletedTransaction(snapshot)
+        case .remove(let snapshot):
+            guard fetchTransaction(uid: snapshot.uid)?.toSnapshot() == snapshot,
+                  !loans.contains(where: { $0.linkedExpenseUid == snapshot.uid }) else {
+                showToast("账单已变化，无法撤销")
+                return
+            }
+            do {
+                try deleteTransactionSafely(uid: snapshot.uid, allowUndoToast: false)
+                showToast("已撤销记账")
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
+    private func restoreDeletedTransaction(_ snapshot: TransactionSnapshot) {
         let record = TransactionRecord(
             uid: snapshot.uid,
             type: snapshot.type,
@@ -438,6 +465,7 @@ final class LedgerStore {
             amountCents: snapshot.amountCents,
             categoryId: snapshot.categoryId,
             paymentMethod: snapshot.paymentMethod,
+            merchant: snapshot.merchant,
             merchantNote: snapshot.merchantNote,
             counterparty: snapshot.counterparty,
             loanUid: snapshot.loanUid,
@@ -445,7 +473,8 @@ final class LedgerStore {
             timestamp: snapshot.timestamp,
             source: snapshot.source,
             receiptLocalPath: snapshot.receiptLocalPath,
-            externalDedupKey: snapshot.externalDedupKey
+            externalDedupKey: snapshot.externalDedupKey,
+            tags: snapshot.tags
         )
         modelContext.insert(record)
         saveAndRefresh()
@@ -659,6 +688,8 @@ final class LedgerStore {
     // MARK: - 同步桌面小组件快照
 
     func syncWidgetSnapshot(now: Date = Date()) {
+        // 内存账本仅用于测试，避免覆盖共享组件的真实快照。
+        guard !modelContext.container.configurations.allSatisfy({ $0.isStoredInMemoryOnly }) else { return }
         let cal = Calendar.current
         let comps = cal.dateComponents([.year, .month], from: now)
         let year = comps.year ?? 2026

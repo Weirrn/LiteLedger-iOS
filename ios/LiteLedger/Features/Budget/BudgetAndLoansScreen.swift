@@ -1,11 +1,7 @@
 import SwiftUI
 
-enum BudgetSubTab: Int, CaseIterable, Identifiable {
-    case budget = 0
-    case loans = 1
-
-    var id: Int { rawValue }
-    var title: String { self == .budget ? "月度预算" : "借还往来" }
+enum BudgetSubTab {
+    case budget, loans
 }
 
 struct BudgetAndLoansScreen: View {
@@ -19,6 +15,9 @@ struct BudgetAndLoansScreen: View {
     let onOpenNewLoan: () -> Void
     let onOpenQuickRecord: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showAllCategories = false
+    @State private var showForecast = false
     @State private var editingBudgetItem: CategoryBudgetProgress?
     @State private var repayingLoan: LoanSnapshot?
     @State private var showCopyCategoryBudgetsDialog = false
@@ -75,38 +74,69 @@ struct BudgetAndLoansScreen: View {
 
     var body: some View {
         List {
+            budgetSections
             Section {
-                Picker("视图模式", selection: $subTab) {
-                    ForEach(BudgetSubTab.allCases) { tab in
-                        Text(tab.title).tag(tab)
+                Button {
+                    subTab = .loans
+                } label: {
+                    HStack {
+                        Label("借还往来", systemImage: "arrow.left.arrow.right")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+                    .contentShape(Rectangle())
                 }
-                .pickerStyle(.segmented)
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-
-            if subTab == .budget {
-                budgetSections
-            } else {
-                loanSections
+                .buttonStyle(.plain)
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(subTab == .budget ? "预算" : "借还")
+        .listSectionSpacing(16)
+        .navigationTitle("预算")
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if subTab == .budget {
-                    Button(action: onOpenQuickRecord) {
-                        Label("记一笔", systemImage: "plus")
-                    }
-                } else {
-                    Button(action: onOpenNewLoan) {
-                        Label("记借还", systemImage: "plus")
-                    }
+                Button(action: onOpenQuickRecord) {
+                    Label("记一笔", systemImage: "plus")
                 }
             }
+        }
+        .onChange(of: monthKey) {
+            showAllCategories = false
+            showForecast = false
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { subTab == .loans },
+            set: { subTab = $0 ? .loans : .budget }
+        )) {
+            List { loanSections }
+                .navigationTitle("借还往来")
+                .sheet(item: $repayingLoan) { loan in
+                    LoanRepaymentSheet(
+                        loan: loan,
+                        paymentMethods: preferences.paymentMethods,
+                        onSubmit: { amountCents, payMethod, note, date in
+                            try ledgerStore.recordLoanRepayment(
+                                loanUid: loan.uid,
+                                repayCents: amountCents,
+                                timestamp: date,
+                                paymentMethod: payMethod,
+                                note: note
+                            )
+                            ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
+                        }
+                    )
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onOpenNewLoan) {
+                            Label("记借还", systemImage: "plus")
+                        }
+                    }
+                }
         }
         .sheet(item: $editingBudgetItem) { item in
             let isTotal = item.categoryId == nil
@@ -171,24 +201,6 @@ struct BudgetAndLoansScreen: View {
         } message: {
             Text("你可以仅补全尚未设置的分类，或全部替换为上月的分类预算。")
         }
-        .sheet(item: $repayingLoan) { loan in
-            LoanRepaymentSheet(
-                loan: loan,
-                paymentMethods: preferences.paymentMethods,
-                onSubmit: { amountCents, payMethod, note, date in
-                    try ledgerStore.recordLoanRepayment(
-                        loanUid: loan.uid,
-                        repayCents: amountCents,
-                        timestamp: date,
-                        paymentMethod: payMethod,
-                        note: note
-                    )
-                    ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
     }
 
     // MARK: - 预算区域
@@ -246,71 +258,47 @@ struct BudgetAndLoansScreen: View {
                     hasPreviousMonthBudgets: !prevMonthBudgets.isEmpty
                 )
             }
-            .listRowBackground(SummaryBackground())
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
         }
 
-        // 2. 已设分类预算（按使用率优先展示，Header 右侧按需提供「沿用上月」）
-        Section {
-            if configuredCategories.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("暂未设置分类预算，轻点下方分类可单独设定限额")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    if !prevCatBudgets.isEmpty {
-                        Button {
-                            let count = ledgerStore.copyCategoryBudgetsFromPreviousMonth(
-                                targetYear: selectedYear,
-                                targetMonth: selectedMonth,
-                                overwriteExisting: false
-                            )
-                            ledgerStore.showToast(count > 0 ? "已沿用上月 \(count) 项分类预算" : "上月未设置分类预算")
-                        } label: {
-                            Label("一键沿用上月 \(prevCatBudgets.count) 项分类预算", systemImage: "doc.on.doc")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                .padding(.vertical, 6)
-            } else {
+        if !configuredCategories.isEmpty || hasCategoryDiffWithPrev {
+            Section {
                 ForEach(configuredCategories) { item in
                     configuredCategoryRow(item: item)
                 }
-            }
-        } header: {
-            HStack {
-                Text(configuredCategories.isEmpty ? "分类预算" : "分类预算 · \(configuredCategories.count) 项")
-                Spacer()
-                if !prevCatBudgets.isEmpty && hasCategoryDiffWithPrev && !configuredCategories.isEmpty {
-                    Button {
+                if hasCategoryDiffWithPrev {
+                    Button("沿用上月分类预算", systemImage: "doc.on.doc") {
                         showCopyCategoryBudgetsDialog = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.caption2)
-                            Text("沿用上月")
-                                .font(.caption.weight(.semibold))
-                        }
                     }
-                    .textCase(nil)
                 }
+            } header: {
+                Text("分类预算")
             }
         }
 
-        // 3. 未设预算分类（全部平铺展示，有消费优先，去掉冗余“未设置”上下堆叠）
         if !unconfiguredCategories.isEmpty {
+            let suggestions = Array(unconfiguredCategories.filter { $0.netSpentCents > 0 }.prefix(3))
             Section {
-                ForEach(unconfiguredCategories) { item in
+                ForEach(showAllCategories ? unconfiguredCategories : suggestions) { item in
                     unconfiguredCategoryRow(
                         item: item,
                         prevMonthLimit: item.categoryId.flatMap { prevCatLimitMap[$0] }
                     )
                 }
+                if suggestions.count < unconfiguredCategories.count {
+                    Button {
+                        showAllCategories.toggle()
+                    } label: {
+                        if showAllCategories {
+                            Label("收起分类", systemImage: "chevron.up")
+                        } else {
+                            Label("查看全部未设限分类（\(unconfiguredCategories.count)）", systemImage: "chevron.down")
+                        }
+                    }
+                    .font(.subheadline)
+                }
             } header: {
-                Text("未设预算 · \(unconfiguredCategories.count)")
+                Text("添加分类预算")
             }
         }
     }
@@ -321,183 +309,75 @@ struct BudgetAndLoansScreen: View {
         insights: OfflineBudgetInsights,
         hasPreviousMonthBudgets: Bool
     ) -> some View {
-        let barColor: Color = totalItem.isExceeded
-            ? financeColors.budgetExceeded
-            : (totalItem.isWarning ? financeColors.budgetWarning : financeColors.budgetHealthy)
-        let statusColor: Color = insights.isProjectedOverspend
-            ? financeColors.budgetExceeded
-            : (insights.isPaceWarning ? financeColors.budgetWarning : financeColors.budgetHealthy)
-        let isCurrentMonth = isViewingCurrentMonth
+        let remaining = totalItem.limitCents - totalItem.netSpentCents
+        let hidden = preferences.privacyBlurEnabled
+        let barColor = remaining < 0 ? financeColors.budgetExceeded :
+            (totalItem.isWarning || remaining == 0 ? financeColors.budgetWarning : financeColors.budgetHealthy)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 12))
 
-        return VStack(alignment: .leading, spacing: 14) {
-            MonthNavigator(year: $selectedYear, month: $selectedMonth)
-                .padding(.top, -4)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                MonthNavigator(year: $selectedYear, month: $selectedMonth)
+                Spacer()
+                if totalItem.isConfigured {
+                    Button("调整") { editingBudgetItem = totalItem }
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("调整月度总预算")
+                }
+            }
 
             if totalItem.isConfigured {
-                let remaining = totalItem.limitCents - totalItem.netSpentCents
-
-                Button {
-                    editingBudgetItem = totalItem
-                } label: {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // 状态胶囊 + 轻巧编辑提示
-                        HStack(spacing: 8) {
-                            HStack(spacing: 5) {
-                                Image(systemName: insights.isPaceWarning ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
-                                    .font(.caption)
-                                Text(insights.paceStatusTitle)
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(statusColor.opacity(0.13), in: Capsule())
-                            .foregroundStyle(statusColor)
-
-                            Spacer(minLength: 4)
-
-                            HStack(spacing: 3) {
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.caption2.weight(.semibold))
-                                Text("调整")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor.opacity(0.11), in: Capsule())
-                            .foregroundStyle(.tint)
-                        }
-
-                        // 核心数字：剩余预算 / 已超支 + 已用百分比
-                        HStack(alignment: .lastTextBaseline, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(remaining >= 0 ? "本月剩余预算" : "本月已超支")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                HeroAmountText(
-                                    cents: abs(remaining),
-                                    privacyBlur: preferences.privacyBlurEnabled,
-                                    wholeFont: .system(size: 34, weight: .bold, design: .rounded),
-                                    symbolFont: .system(size: 21, weight: .semibold, design: .rounded),
-                                    fractionFont: .system(size: 19, weight: .semibold, design: .rounded),
-                                    color: barColor
-                                )
-                            }
-
-                            Spacer(minLength: 8)
-
-                            if !preferences.privacyBlurEnabled {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text("已用")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                    Text("\(Int(totalItem.ratio * 100))%")
-                                        .font(.system(.title3, design: .rounded).weight(.bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(barColor)
-                                }
-                            }
-                        }
-
-                        // 带时间刻度的圆润进度条
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(hidden ? "剩余预算" : remainingTitle(remaining))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    HeroAmountText(
+                        cents: abs(remaining),
+                        privacyBlur: hidden,
+                        color: !hidden && remaining < 0 ? financeColors.budgetExceeded : .primary
+                    )
+                    if isViewingCurrentMonth, remaining > 0, let daily = summary.dailyAvailableCents {
+                        Text("剩余 \(summary.daysRemainingIncludingToday) 天 · 日均可用 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: hidden))")
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                    }
+                }
+                if !hidden {
+                    VStack(spacing: 6) {
                         BudgetProgressBar(
                             progress: totalItem.ratio,
                             tint: barColor,
-                            timeMarker: isCurrentMonth ? summary.timeProgressRatio : nil,
-                            height: 8
+                            timeMarker: isViewingCurrentMonth ? summary.timeProgressRatio : nil
                         )
-                        .accessibilityLabel("月度总预算使用率")
-                        .accessibilityValue("\(Int(totalItem.ratio * 100))%")
-
-                        // 三列核心数字格：月度限额 / 当前已花 / 月末预计
-                        HStack(spacing: 0) {
-                            budgetMetricCell(
-                                title: "月度限额",
-                                cents: totalItem.limitCents,
-                                color: .primary
-                            )
-                            Divider().frame(height: 28)
-                            budgetMetricCell(
-                                title: "当前已花",
-                                cents: totalItem.netSpentCents,
-                                color: .primary
-                            )
-                            Divider().frame(height: 28)
-                            budgetMetricCell(
-                                title: "月末预计",
-                                cents: insights.projectedMonthEndCents,
-                                color: insights.isProjectedOverspend ? financeColors.budgetExceeded : .primary
-                            )
-                        }
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.primary.opacity(0.04))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-                                }
-                        )
-
-                        // 底部精简辅助洞察行
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(preferences.privacyBlurEnabled ? "已隐藏预算金额" : insights.paceSummaryText)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let mom = insights.samePeriodLastMonthDeltaPercent,
-                               let momText = LedgerCalculator.formatDeltaLabel(delta: mom, isSamePeriod: true) {
-                                HStack(spacing: 6) {
-                                    if let daily = summary.dailyAvailableCents {
-                                        Text("日均可用 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: preferences.privacyBlurEnabled))")
-                                            .monospacedDigit()
-                                        Text("·")
-                                    }
-                                    Text(momText)
-                                }
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.tertiary)
-                            } else if let daily = summary.dailyAvailableCents {
-                                Text("日均可用 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: preferences.privacyBlurEnabled))")
-                                    .font(.caption2.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.tertiary)
+                        HStack {
+                            Text("已用 \(Int(totalItem.ratio * 100))%")
+                            Spacer()
+                            if isViewingCurrentMonth {
+                                Text("时间进度 \(Int(summary.timeProgressRatio * 100))%")
                             }
                         }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                // 未设置月度总预算时的精致空态引导（仅此时才在主页按需提供「沿用上月」）
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 0) {
-                        budgetMetricCell(
-                            title: "当前已花",
-                            cents: totalItem.netSpentCents,
-                            color: .primary
-                        )
-                        Divider().frame(height: 28)
-                        budgetMetricCell(
-                            title: "月末预计",
-                            cents: insights.projectedMonthEndCents,
-                            color: .primary
-                        )
-                    }
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.primary.opacity(0.04))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-                            }
-                    )
-
-                    Text("设定本月总预算，自动跟踪日均可用额度与月末超支风险。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-
+                        .monospacedDigit()
+                    }
+                }
+                layout {
+                    budgetMetricCell(title: "净支出", cents: totalItem.netSpentCents)
+                    budgetMetricCell(title: "总预算", cents: totalItem.limitCents)
+                }
+                if isViewingCurrentMonth && !hidden {
+                    Divider()
+                    forecastDetails(insights)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("月度净支出")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    HeroAmountText(cents: totalItem.netSpentCents, privacyBlur: hidden)
                     HStack(spacing: 10) {
                         Button {
                             editingBudgetItem = totalItem
@@ -533,27 +413,56 @@ struct BudgetAndLoansScreen: View {
         }
     }
 
-    private func budgetMetricCell(title: String, cents: Int64, color: Color) -> some View {
-        VStack(spacing: 3) {
+    private func remainingTitle(_ remaining: Int64) -> String {
+        if remaining < 0 { return "已超支" }
+        if remaining == 0 { return "预算已用完" }
+        return "剩余预算"
+    }
+
+    private func forecastDetails(_ insights: OfflineBudgetInsights) -> some View {
+        DisclosureGroup(isExpanded: $showForecast) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("按本月截至今天的日均净支出推算，预计月底支出 \(Formatters.formatCompactYuan(cents: insights.projectedMonthEndCents))。")
+                if let delta = insights.samePeriodLastMonthDeltaPercent,
+                   let label = LedgerCalculator.formatDeltaLabel(delta: delta, isSamePeriod: true) {
+                    Text(label)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 6)
+        } label: {
+            if let delta = insights.projectedDeltaVsBudgetCents, delta > 0 {
+                Label("预计月底超支 \(Formatters.formatCompactYuan(cents: delta))", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(financeColors.budgetWarning)
+            } else {
+                Text("查看月底支出预测")
+            }
+        }
+        .font(.subheadline.weight(.medium))
+    }
+
+    private func budgetMetricCell(title: String, cents: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
                 .font(.system(.subheadline, design: .rounded).weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(color)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
     private func configuredCategoryRow(item: CategoryBudgetProgress) -> some View {
-        let barColor: Color = item.isExceeded
+        let barColor: Color = item.netSpentCents > item.limitCents
             ? financeColors.budgetExceeded
-            : (item.isWarning ? financeColors.budgetWarning : financeColors.budgetHealthy)
+            : (item.isWarning || item.netSpentCents == item.limitCents ? financeColors.budgetWarning : financeColors.budgetHealthy)
         let remaining = item.limitCents - item.netSpentCents
 
         return Button {
@@ -581,33 +490,19 @@ struct BudgetAndLoansScreen: View {
 
                     Spacer(minLength: 6)
 
-                    HStack(spacing: 6) {
-                        Text(remaining >= 0
-                             ? "余 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: preferences.privacyBlurEnabled))"
-                             : "超 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))")
-                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(barColor)
-
-                        if !preferences.privacyBlurEnabled {
-                            Text("\(Int(item.ratio * 100))%")
-                                .font(.caption2.weight(.semibold))
-                                .monospacedDigit()
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(barColor.opacity(0.13), in: Capsule())
-                                .foregroundStyle(barColor)
-                        }
-                    }
+                    Text(remaining >= 0 || preferences.privacyBlurEnabled
+                         ? "剩余 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: preferences.privacyBlurEnabled))"
+                         : "超出 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))")
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(preferences.privacyBlurEnabled ? Color.primary : barColor)
                 }
 
-                BudgetProgressBar(
-                    progress: item.ratio,
-                    tint: barColor,
-                    height: 6.5
-                )
-                .accessibilityLabel("\(item.title)预算使用率")
-                .accessibilityValue("\(Int(item.ratio * 100))%")
+                if !preferences.privacyBlurEnabled {
+                    BudgetProgressBar(progress: item.ratio, tint: barColor, height: 6)
+                        .accessibilityLabel("\(item.title)预算使用率")
+                        .accessibilityValue("\(Int(item.ratio * 100))%")
+                }
 
                 HStack {
                     Text("已花 \(Formatters.formatCompactYuan(cents: item.netSpentCents, privacyBlur: preferences.privacyBlurEnabled))")
@@ -666,14 +561,10 @@ struct BudgetAndLoansScreen: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Text("设置")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.accentColor.opacity(0.10), in: Capsule())
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .fixedSize()
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())

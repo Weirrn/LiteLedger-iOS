@@ -1,12 +1,8 @@
 import SwiftUI
 import UIKit
 
-enum RecordEntryMode: Int, CaseIterable, Identifiable {
-    case manual = 0
-    case loan = 1
-
-    var id: Int { rawValue }
-    var title: String { self == .manual ? "记收支" : "记借还" }
+enum RecordEntryMode: Int {
+    case manual, loan
 }
 
 struct RecordEntrySheet: View {
@@ -18,10 +14,18 @@ struct RecordEntrySheet: View {
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
     let initialMode: RecordEntryMode
+    let copy: TransactionSnapshot?
     let defaultDate: Date
 
-    @State private var entryMode: RecordEntryMode = .manual
-    @State private var txType: TransactionType = .expense
+    private enum EntryKind { case expense, income, loan }
+
+    @State private var kind: EntryKind = .expense
+    @State private var showAllCategories = false
+    @State private var showDetails = false
+    @State private var showTags = false
+    @State private var showDate = false
+
+    private var txType: TransactionType { kind == .income ? .income : .expense }
     @State private var amountText: String = ""
     @State private var categoryId: String = "food_takeout"
     @State private var paymentMethod: String = "零钱"
@@ -52,7 +56,7 @@ struct RecordEntrySheet: View {
     @State private var rankedCategories: [LedgerCategory] = []
 
     // 切换收支类型时才需要重新统计分类频率，避免每次按键都遍历整个账本。
-    private func prepareCategories() {
+    private func prepareCategories(preferredID: String? = nil) {
         let customOrder = txType == .income ? preferences.incomeCategoryOrder : preferences.expenseCategoryOrder
         rankedCategories = LedgerCalculator.rankCategoriesByFrequency(
             transactions: ledgerStore.transactions,
@@ -61,27 +65,21 @@ struct RecordEntrySheet: View {
             customOrderIds: customOrder
         )
         let last = txType == .income ? preferences.lastIncomeCategoryId : preferences.lastExpenseCategoryId
-        categoryId = rankedCategories.first(where: { $0.id == last })?.id ?? rankedCategories.first?.id ?? ""
+        let preferred = preferredID ?? last
+        categoryId = rankedCategories.first(where: { $0.id == preferred })?.id ?? rankedCategories.first?.id ?? ""
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("记账模式", selection: $entryMode) {
-                        ForEach(RecordEntryMode.allCases) { m in
-                            Text(m.title).tag(m)
-                        }
+                    Picker("记账类型", selection: $kind) {
+                        Text("支出").tag(EntryKind.expense)
+                        Text("收入").tag(EntryKind.income)
+                        Text("借还").tag(EntryKind.loan)
                     }
                     .pickerStyle(.segmented)
-
-                    if entryMode == .manual {
-                        Picker("收支类型", selection: $txType) {
-                            Text("支出").tag(TransactionType.expense)
-                            Text("收入").tag(TransactionType.income)
-                        }
-                        .pickerStyle(.segmented)
-                    } else {
+                    if kind == .loan {
                         Picker("借还方向", selection: $loanDirection) {
                             ForEach(LoanDirection.allCases) { d in
                                 Text(d.displayLabel).tag(d)
@@ -89,9 +87,6 @@ struct RecordEntrySheet: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                }
-
-                Section {
                     HStack(spacing: 6) {
                         Text("¥")
                             .font(.system(.title, design: .rounded).weight(.bold))
@@ -102,99 +97,19 @@ struct RecordEntrySheet: View {
                             .ledgerAmount()
                             .accessibilityLabel("金额，元")
                     }
-                    .padding(.vertical, 12)
-                    .listRowBackground(SummaryBackground())
                     if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
                         InputWarning("请输入大于零的金额，最多两位小数")
                     }
-                    if entryMode == .manual {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("支付对象（可选）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("商户或收付款方", text: $merchant, axis: .vertical)
-                                .focused($field, equals: .merchant)
-                                .lineLimit(1...3)
-                        }
-                        .padding(.vertical, 2)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("备注（可选）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("补充说明", text: $merchantNote, axis: .vertical)
-                                .focused($field, equals: .note)
-                                .lineLimit(2...4)
-                        }
-                        .padding(.vertical, 2)
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("备注（可选）")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("补充说明", text: $merchantNote, axis: .vertical)
-                                .focused($field, equals: .note)
-                                .lineLimit(2...4)
-                        }
-                        .padding(.vertical, 2)
+                    TextField("添加备注", text: $merchantNote, axis: .vertical)
+                        .focused($field, equals: .note)
+                        .lineLimit(1...3)
+                    if kind != .loan {
+                        categoryGrid
                     }
+                    shortcuts
                 }
 
-                if entryMode == .manual {
-                    Section("选择分类") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 12) {
-                            ForEach(rankedCategories) { cat in
-                                let isSelected = categoryId == cat.id
-                                Button {
-                                    field = nil
-                                    categoryId = cat.id
-                                } label: {
-                                    VStack(spacing: 5) {
-                                        CategoryIconBadge(category: cat, size: 40)
-                                            .overlay(alignment: .bottomTrailing) {
-                                                if isSelected {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .symbolRenderingMode(.palette)
-                                                        .foregroundStyle(Color(.systemBackground), Color.primary)
-                                                        .font(.body)
-                                                        .accessibilityHidden(true)
-                                                }
-                                            }
-                                        Text(cat.name)
-                                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                                            .foregroundStyle(isSelected ? .primary : .secondary)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.center)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-
-                    if txType == .expense {
-                        Section {
-                            Toggle("其中包含替他人垫付", isOn: $enableAdvance)
-                            if enableAdvance {
-                                TextField("垫付金额（元）", text: $advanceAmountText)
-                                    .focused($field, equals: .advance)
-                                    .keyboardType(.decimalPad)
-                                if let advanceWarning { InputWarning(advanceWarning) }
-                                TextField("垫付对象（如：小王）", text: $advanceCounterparty)
-                                    .focused($field, equals: .advancePerson)
-                            }
-                        } footer: {
-                            if enableAdvance {
-                                Text("垫付部分将自动生成待收借还台账，不计入您的日常消费与预算。")
-                            }
-                        }
-                    }
-                } else {
+                if kind == .loan {
                     Section("借还对象与期限") {
                         TextField("对方姓名/称呼（必填）", text: $loanCounterparty)
                             .focused($field, equals: .loanPerson)
@@ -203,55 +118,26 @@ struct RecordEntrySheet: View {
                             DatePicker("预计日期", selection: $loanDueDate, displayedComponents: .date)
                         }
                     }
-                }
-
-                if entryMode == .manual {
-                    Section {
-                        TagSelectionSectionContent(
-                            preferences: preferences,
-                            selectedTags: $selectedTags,
-                            onOpenManageTags: {
-                                field = nil
-                                showTagManager = true
-                            }
-                        )
-                    } header: {
-                        HStack {
-                            Text("标签（可选）")
-                            Spacer()
-                            Button("管理标签") {
-                                field = nil
-                                showTagManager = true
-                            }
-                            .font(.caption.weight(.semibold))
-                            .textCase(nil)
+                } else {
+                    if showTags {
+                        Section("标签") {
+                            TagSelectionSectionContent(
+                                preferences: preferences,
+                                selectedTags: $selectedTags,
+                                onOpenManageTags: { showTagManager = true }
+                            )
                         }
                     }
-
-                    Section("票据附件（可选）") {
-                        ReceiptAttachmentSectionContent(
-                            receiptImage: $receiptImage,
-                            onRemove: { receiptImage = nil }
-                        )
-                    }
-                }
-
-                Section("详情") {
-                    Picker("支付方式", selection: $paymentMethod) {
-                        Text("不填").tag("")
-                        ForEach(preferences.paymentMethods, id: \.self) { m in
-                            Text(m).tag(m)
-                        }
-                    }
-                    DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
+                    extraDetails
                 }
             }
-            .onChange(of: entryMode) { _, _ in
+            .listSectionSpacing(12)
+            .onChange(of: kind) { _, new in
                 if field != .amount { field = nil }
-            }
-            .onChange(of: txType) { _, _ in
-                field = nil
-                prepareCategories()
+                showAllCategories = false
+                if new != .loan && rankedCategories.first?.type != txType {
+                    prepareCategories()
+                }
             }
             .onChange(of: enableAdvance) { _, enabled in
                 field = enabled ? .advance : nil
@@ -275,7 +161,7 @@ struct RecordEntrySheet: View {
                 old != new && !amountText.isEmpty
             }
             .ledgerKeyboard($field, order: inputOrder)
-            .navigationTitle(entryMode == .manual ? "记一笔" : "记借还")
+            .navigationTitle(kind != .loan ? "记一笔" : "记借还")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -299,13 +185,191 @@ struct RecordEntrySheet: View {
             .onAppear {
                 guard !didPrepare else { return }
                 didPrepare = true
-                entryMode = initialMode
                 timestamp = defaultDate
-                prepareCategories()
                 paymentMethod = preferences.paymentMethods.first ?? "零钱"
+                if let copy {
+                    kind = copy.type == .income ? .income : .expense
+                    amountText = Formatters.centsToInputString(copy.amountCents)
+                    merchant = copy.merchant
+                    merchantNote = copy.merchantNote
+                    selectedTags = copy.tags
+                    if copy.paymentMethod.isEmpty || preferences.paymentMethods.contains(copy.paymentMethod) {
+                        paymentMethod = copy.paymentMethod
+                    }
+                } else {
+                    kind = initialMode == .loan ? .loan : .expense
+                }
+                prepareCategories(preferredID: copy?.categoryId)
                 field = .amount
             }
             .sensoryFeedback(.success, trigger: saveSuccessTrigger)
+        }
+    }
+
+    private var categoryColumns: Int {
+        if typeSize.isAccessibilitySize { return 2 }
+        return typeSize >= .xLarge ? 4 : 5
+    }
+
+    private var visibleCategories: [LedgerCategory] {
+        let capacity = categoryColumns * 2
+        guard !showAllCategories, rankedCategories.count > capacity else { return rankedCategories }
+        var visible = Array(rankedCategories.prefix(capacity - 1))
+        if !visible.contains(where: { $0.id == categoryId }),
+           let selected = rankedCategories.first(where: { $0.id == categoryId }) {
+            visible[visible.count - 1] = selected
+        }
+        return visible
+    }
+
+    private var categoryGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: categoryColumns), spacing: 8) {
+            ForEach(visibleCategories) { cat in
+                let isSelected = categoryId == cat.id
+                Button {
+                    categoryId = cat.id
+                } label: {
+                    VStack(spacing: 5) {
+                        CategoryIconBadge(category: cat, size: 34)
+                            .overlay(alignment: .bottomTrailing) {
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(Color(.systemBackground), Color.accentColor)
+                                        .font(.body)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                        Text(cat.name)
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 1)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            if rankedCategories.count > categoryColumns * 2 {
+                Button {
+                    field = nil
+                    showAllCategories.toggle()
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: showAllCategories ? "chevron.up" : "ellipsis")
+                            .frame(width: 34, height: 34)
+                            .background(Color(.quaternarySystemFill), in: Circle())
+                        Text(showAllCategories ? "收起" : "更多")
+                            .font(.caption)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+    }
+
+    private var shortcuts: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Menu {
+                Picker("支付方式", selection: $paymentMethod) {
+                    Text("不填").tag("")
+                    ForEach(preferences.paymentMethods, id: \.self) { method in
+                        Text(method).tag(method)
+                    }
+                }
+            } label: {
+                Label(paymentMethod.isEmpty ? "支付方式" : paymentMethod, systemImage: "creditcard")
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("支付方式，\(paymentMethod.isEmpty ? "不填" : paymentMethod)")
+            Button {
+                field = nil
+                showDate = true
+            } label: {
+                Label(Calendar.current.isDateInToday(timestamp) ? "今天" : timestamp.formatted(.dateTime.month().day()), systemImage: "calendar")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityValue(timestamp.formatted())
+            .popover(isPresented: $showDate) {
+                VStack(spacing: 16) {
+                    DatePicker("交易时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                    Button("完成") { showDate = false }
+                        .ledgerAction()
+                }
+                .padding()
+                .presentationDetents([.medium, .large])
+            }
+            if kind != .loan {
+                Button {
+                    field = nil
+                    showTags.toggle()
+                } label: {
+                    Label(selectedTags.isEmpty ? "标签" : "标签 \(selectedTags.count)", systemImage: showTags ? "tag.fill" : "tag")
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var detailSummary: String {
+        var parts: [String] = []
+        if !merchant.isEmpty { parts.append(merchant) }
+        if splittingExpense { parts.insert("含垫付", at: 0) }
+        if receiptImage != nil { parts.append("已附票据") }
+        if parts.isEmpty { return txType == .expense ? "支付对象、垫付、票据" : "收款对象、票据" }
+        return parts.joined(separator: " · ")
+    }
+
+    private var extraDetails: some View {
+        Section {
+            DisclosureGroup(isExpanded: $showDetails) {
+                TextField("商户或收付款方", text: $merchant, axis: .vertical)
+                    .focused($field, equals: .merchant)
+                    .lineLimit(1...3)
+                if txType == .expense {
+                    Toggle("替他人垫付", isOn: $enableAdvance)
+                    if enableAdvance {
+                        TextField("垫付金额（元）", text: $advanceAmountText)
+                            .focused($field, equals: .advance)
+                            .keyboardType(.decimalPad)
+                        if let advanceWarning { InputWarning(advanceWarning) }
+                        TextField("垫付对象", text: $advanceCounterparty)
+                            .focused($field, equals: .advancePerson)
+                        Text("垫付部分记入待收款，日常支出和预算只计算自己承担的部分。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ReceiptAttachmentSectionContent(
+                    receiptImage: $receiptImage,
+                    onRemove: { receiptImage = nil }
+                )
+            } label: {
+                HStack {
+                    Text("更多详情")
+                    Spacer()
+                    Text(detailSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .onChange(of: showDetails) { field = nil }
+            if !showDetails, let advanceWarning {
+                InputWarning("请展开更多详情，\(advanceWarning)")
+            }
         }
     }
 
@@ -315,13 +379,14 @@ struct RecordEntrySheet: View {
     }
 
     private var splittingExpense: Bool {
-        entryMode == .manual && txType == .expense && enableAdvance
+        kind != .loan && txType == .expense && enableAdvance
     }
 
     private var inputOrder: [Field] {
-        if entryMode == .loan { return [.amount, .note, .loanPerson] }
-        if splittingExpense { return [.amount, .merchant, .note, .advance, .advancePerson] }
-        return [.amount, .merchant, .note]
+        if kind == .loan { return [.amount, .note, .loanPerson] }
+        guard showDetails else { return [.amount, .note] }
+        if splittingExpense { return [.amount, .note, .merchant, .advance, .advancePerson] }
+        return [.amount, .note, .merchant]
     }
 
     private var advanceWarning: String? {
@@ -337,14 +402,14 @@ struct RecordEntrySheet: View {
 
     private var canSave: Bool {
         guard LedgerAmountInput.cents(amountText) != nil, advanceWarning == nil else { return false }
-        return entryMode != .loan || !loanCounterparty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return kind != .loan || !loanCounterparty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func saveRecord() {
         guard canSave, let cents = LedgerAmountInput.cents(amountText) else { return }
         field = nil
         do {
-            if entryMode == .loan {
+            if kind == .loan {
                 _ = try ledgerStore.createLoan(
                     direction: loanDirection,
                     counterparty: loanCounterparty,
@@ -358,11 +423,11 @@ struct RecordEntrySheet: View {
             } else {
                 let advCents = splittingExpense ? (LedgerAmountInput.cents(advanceAmountText) ?? 0) : 0
                 let savedReceiptPath = receiptImage.flatMap { ReceiptPhotoStore.saveImage($0) }
-                _ = try ledgerStore.saveManualTransaction(
+                let uid = try ledgerStore.saveManualTransaction(
                     type: txType,
                     amountCents: cents,
                     advanceCents: advCents,
-                    advanceCounterparty: advanceCounterparty,
+                    advanceCounterparty: splittingExpense ? advanceCounterparty : "",
                     categoryId: categoryId,
                     paymentMethod: paymentMethod,
                     merchant: merchant,
@@ -372,7 +437,12 @@ struct RecordEntrySheet: View {
                     receiptLocalPath: savedReceiptPath,
                     tags: selectedTags
                 )
-                ledgerStore.showToast("已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))")
+                let message = "已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))"
+                if !splittingExpense, let saved = ledgerStore.transactions.first(where: { $0.uid == uid }) {
+                    ledgerStore.showToast(message, undo: .remove(saved))
+                } else {
+                    ledgerStore.showToast(message)
+                }
             }
             saveSuccessTrigger.toggle()
             dismiss()

@@ -125,24 +125,86 @@ struct PeriodNavigator: View {
 struct MonthNavigator: View {
     @Binding var year: Int
     @Binding var month: Int
+    @State private var showPicker = false
+    @State private var pickerYear = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let calendar = Calendar.current
-        let today = calendar.dateComponents([.year, .month], from: Date())
-        PeriodNavigator(
-            title: Formatters.formatMonthTitle(year: year, month: month),
-            atPresent: year == today.year && month == today.month,
-            step: { delta in
-                guard let date = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
-                      let next = calendar.date(byAdding: .month, value: delta, to: date) else { return }
-                year = calendar.component(.year, from: next)
-                month = calendar.component(.month, from: next)
-            },
-            reset: {
-                year = today.year ?? year
-                month = today.month ?? month
+        Button {
+            pickerYear = year
+            showPicker = true
+        } label: {
+            HStack(spacing: 6) {
+                Text(Formatters.formatMonthTitle(year: year, month: month))
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.caption.bold())
+                    .foregroundStyle(.tint)
             }
-        )
+            .font(.headline)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { gesture in
+            let delta = gesture.translation
+            guard abs(delta.width) > abs(delta.height) * 2 else { return }
+            step(delta.width < 0 ? 1 : -1)
+        })
+        .accessibilityAction(named: "上个月") { step(-1) }
+        .accessibilityAction(named: "下个月") { step(1) }
+        .sheet(isPresented: $showPicker) {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        Stepper("\(String(pickerYear))年", value: $pickerYear, in: 1...9999)
+                            .font(.title3.bold())
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 120 : 76))], spacing: 12) {
+                            ForEach(1...12, id: \.self) { number in
+                                let selected = pickerYear == year && number == month
+                                Button {
+                                    year = pickerYear
+                                    month = number
+                                    showPicker = false
+                                } label: {
+                                    Text("\(number)月")
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .background(selected ? Color.accentColor.opacity(0.14) : Color.clear, in: Capsule())
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
+                        Button("回到本月") {
+                            let now = Date()
+                            year = Calendar.current.component(.year, from: now)
+                            month = Calendar.current.component(.month, from: now)
+                            showPicker = false
+                        }
+                        .ledgerAction(prominent: false)
+                    }
+                    .padding()
+                }
+                .navigationTitle("选择月份")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showPicker = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func step(_ delta: Int) {
+        let calendar = Calendar.current
+        guard let date = calendar.date(from: DateComponents(year: year, month: month, day: 1)),
+              let next = calendar.date(byAdding: .month, value: delta, to: date),
+              (1...9999).contains(calendar.component(.year, from: next)),
+              calendar.component(.era, from: next) == calendar.component(.era, from: date) else { return }
+        year = calendar.component(.year, from: next)
+        month = calendar.component(.month, from: next)
     }
 }
 

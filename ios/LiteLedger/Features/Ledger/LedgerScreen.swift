@@ -44,12 +44,15 @@ struct LedgerScreen: View {
     let onOpenLoanRecord: () -> Void
     let onOpenRecurring: () -> Void
     let onOpenBudgetTab: () -> Void
+    let onCopyTransaction: (TransactionSnapshot) -> Void
     let onSelectTransaction: (TransactionSnapshot, Bool) -> Void
     let onRequestRefund: (TransactionSnapshot) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var filter = TransactionSearchFilter()
     @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var compactActions = false
     @State private var showFilterSheet = false
     @State private var deleteFeedbackTrigger = false
 
@@ -96,10 +99,6 @@ struct LedgerScreen: View {
         }
     }
 
-    private var dayGroups: [DayTransactionGroup] {
-        LedgerCalculator.groupByDay(transactions: displayedTransactions)
-    }
-
     var body: some View {
         let filteredList = displayedTransactions
         let dayGroups = LedgerCalculator.groupByDay(transactions: filteredList)
@@ -107,7 +106,6 @@ struct LedgerScreen: View {
             if !filter.isActive {
                 Section {
                     monthHeroCard
-                        .listRowBackground(SummaryBackground())
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
             } else {
@@ -130,17 +128,8 @@ struct LedgerScreen: View {
                             }
                             .buttonStyle(.bordered)
                         } else {
-                            HStack(spacing: 10) {
-                                Button(action: onOpenQuickRecord) {
-                                    Text("记一笔")
-                                }
-                                .buttonStyle(.borderedProminent)
-
-                                Button(action: onOpenImportBills) {
-                                    Text("导入账单")
-                                }
+                            Button("导入账单", action: onOpenImportBills)
                                 .buttonStyle(.bordered)
-                            }
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -163,30 +152,17 @@ struct LedgerScreen: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            .listRowBackground(rowBackground(for: tx))
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    deleteTransaction(tx)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-
-                                if tx.type == .expense || tx.type == .income || tx.type == .refund {
-                                    Button {
-                                        onSelectTransaction(tx, true)
-                                    } label: {
-                                        Label("编辑", systemImage: "pencil")
+                                transactionActions(tx)
+                            }
+                            .contextMenu {
+                                if tx.type == .expense || tx.type == .income {
+                                    Button("再记一笔", systemImage: "doc.on.doc") {
+                                        onCopyTransaction(tx)
                                     }
-                                    .tint(.blue)
                                 }
-
-                                if tx.type == .expense {
-                                    Button {
-                                        onRequestRefund(tx)
-                                    } label: {
-                                        Label("退款", systemImage: "arrow.uturn.backward")
-                                    }
-                                    .tint(financeColors.refund)
-                                }
+                                transactionActions(tx)
                             }
                         }
                     } header: {
@@ -217,6 +193,17 @@ struct LedgerScreen: View {
             }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
+        .onScrollGeometryChange(for: Int.self) { geometry in
+            Int(max(0, geometry.contentOffset.y + geometry.contentInsets.top) / 60)
+        } action: { old, new in
+            compactActions = new > old && new >= 2
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !searchFocused {
+                recordActions
+            }
+        }
         .navigationTitle("明细")
         .navigationBarTitleDisplayMode(.large)
         .scrollDismissesKeyboard(.immediately)
@@ -224,14 +211,7 @@ struct LedgerScreen: View {
         .searchFocused($searchFocused)
         .toolbar {
             ToolbarItemGroup(placement: .topBarLeading) {
-                Button {
-                    preferences.privacyBlurEnabled.toggle()
-                    ledgerStore.syncWidgetSnapshot()
-                } label: {
-                    Label(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额",
-                          systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
-                }
-
+                if filter.isActive { privacyButton }
                 Button {
                     searchFocused = false
                     showFilterSheet = true
@@ -240,8 +220,6 @@ struct LedgerScreen: View {
                 }
             }
             QuickRecordToolbarMenu(
-                onQuickRecord: onOpenQuickRecord,
-                onScanReceipt: onOpenScanReceipt,
                 onImportBills: onOpenImportBills,
                 onOpenTemplates: onOpenTemplates,
                 onRecordLoan: onOpenLoanRecord,
@@ -343,239 +321,158 @@ struct LedgerScreen: View {
         return comps.year == selectedYear && comps.month == selectedMonth
     }
 
-    private var monthTransactionCount: Int {
-        ledgerStore.transactions.reduce(0) { count, tx in
-            let matchesMonth = Formatters.formatMonthKey(date: tx.timestamp) == monthKey
-            let isIncomeOrExpense = tx.type == .expense || tx.type == .income || tx.type == .refund
-            return count + ((matchesMonth && isIncomeOrExpense) ? 1 : 0)
+    private var privacyButton: some View {
+        Button {
+            preferences.privacyBlurEnabled.toggle()
+            ledgerStore.syncWidgetSnapshot()
+        } label: {
+            Label(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额",
+                  systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
         }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .frame(minWidth: 44, minHeight: 44)
+    }
+
+    private var recordActions: some View {
+        HStack(spacing: 8) {
+            Button(action: onOpenQuickRecord) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                    if !compactActions { Text("记一笔") }
+                }
+                .frame(minWidth: 22, minHeight: 30)
+            }
+            .ledgerAction()
+            .accessibilityLabel("记一笔")
+            .contextMenu {
+                Button("模板快记", systemImage: "bolt.fill", action: onOpenTemplates)
+                Button("记借还", systemImage: "arrow.left.arrow.right", action: onOpenLoanRecord)
+                Button("识图", systemImage: "doc.viewfinder", action: onOpenScanReceipt)
+            }
+            if !compactActions {
+                Button(action: onOpenScanReceipt) {
+                    Label("识图", systemImage: "doc.viewfinder")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 22, minHeight: 30)
+                }
+                .ledgerAction(prominent: false)
+            }
+        }
+        .font(.headline)
+        .controlSize(.large)
+        .groupedLedgerActions()
+        .padding(.vertical, 6)
+        .animation(reduceMotion ? nil : .snappy, value: compactActions)
     }
 
     private var monthHeroCard: some View {
         let summary = self.summary
-        let budgetBarColor = budgetColor(for: summary.budgetRatio)
-        let isCurrentMonth = isViewingCurrentMonth
-        let txCount = monthTransactionCount
-        let balanceColor = summary.netBalanceCents >= 0 ? financeColors.income : financeColors.expense
+        let hidden = preferences.privacyBlurEnabled
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
 
-        return VStack(alignment: .leading, spacing: 14) {
-            MonthNavigator(year: $selectedYear, month: $selectedMonth)
-                .padding(.top, -4)
-
-            // 1. 主视觉：月度净支出
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(isCurrentMonth ? "本月净支出" : "月度净支出")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-
-                    if summary.refundCents > 0 {
-                        Text("含退款 -\(Formatters.formatCompactYuan(cents: summary.refundCents, privacyBlur: preferences.privacyBlurEnabled))")
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(financeColors.refundContainer, in: Capsule())
-                            .foregroundStyle(financeColors.refund)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if isCurrentMonth && summary.todayExpenseCents > 0 {
-                        Text("今日 \(Formatters.formatCompactYuan(cents: summary.todayExpenseCents, privacyBlur: preferences.privacyBlurEnabled))")
-                            .font(.caption2.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.primary.opacity(0.05), in: Capsule())
-                            .lineLimit(1)
-                    } else if txCount > 0 {
-                        Text("\(txCount) 笔")
-                            .font(.caption2.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.primary.opacity(0.05), in: Capsule())
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                MonthNavigator(year: $selectedYear, month: $selectedMonth)
+                Spacer()
+                privacyButton
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(isViewingCurrentMonth ? "本月净支出" : "月度净支出")
+                    if summary.refundCents > 0 && !hidden {
+                        Text("已扣退款 \(Formatters.formatCompactYuan(cents: summary.refundCents))")
                     }
                 }
-
-                HeroAmountText(
-                    cents: summary.netExpenseCents,
-                    privacyBlur: preferences.privacyBlurEnabled,
-                    wholeFont: .system(size: 36, weight: .bold, design: .rounded),
-                    symbolFont: .system(size: 22, weight: .semibold, design: .rounded),
-                    fractionFont: .system(size: 20, weight: .semibold, design: .rounded),
-                    color: .primary
-                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                HeroAmountText(cents: summary.netExpenseCents, privacyBlur: hidden)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion || hidden ? nil : .snappy, value: monthKey)
             }
-
-            // 2. 次级指标双子格：收入 与 收支差额（不代表银行账户余额）
             layout {
-                heroSubMetricTile(
-                    title: "收入",
-                    cents: summary.incomeCents,
-                    dotColor: financeColors.income,
-                    valueColor: financeColors.income
-                )
-                heroSubMetricTile(
-                    title: "收支差额",
-                    cents: summary.netBalanceCents,
-                    dotColor: balanceColor,
-                    valueColor: balanceColor
-                )
+                monthMetric("收入", cents: summary.incomeCents, color: financeColors.income)
+                monthMetric("收支差额", cents: summary.netBalanceCents, color: .primary)
             }
-
-            // 3. 内嵌预算进度卡片（轻点直达预算页）
+            Divider()
             Button(action: onOpenBudgetTab) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let remaining = summary.budgetRemainingCents, summary.totalBudgetLimitCents != nil {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(remaining < 0
-                                 ? "预算超支 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))"
-                                 : "剩余预算 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: preferences.privacyBlurEnabled))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(budgetBarColor)
-                                .monospacedDigit()
-                                .lineLimit(1)
-
-                            if !preferences.privacyBlurEnabled {
-                                Text("\(Int(summary.budgetRatio * 100))%")
-                                    .font(.caption2.weight(.semibold))
-                                    .monospacedDigit()
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1.5)
-                                    .background(budgetBarColor.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(budgetBarColor)
-                                    .fixedSize()
-                            }
-
-                            Spacer(minLength: 4)
-
-                            if let daily = summary.dailyAvailableCents {
-                                Text("日均 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: preferences.privacyBlurEnabled))")
-                                    .font(.caption2.weight(.medium))
+                VStack(spacing: 7) {
+                    HStack {
+                        if let remaining = summary.budgetRemainingCents {
+                            let label = remaining < 0 && !hidden ? "预算超支" : "剩余预算"
+                            Text("\(label) \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: hidden))")
+                            Spacer()
+                            if !hidden {
+                                Text("已用 \(Int(summary.budgetRatio * 100))%")
                                     .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
                             }
-
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
+                        } else {
+                            Text("设置月度预算").foregroundStyle(.tint)
+                            Spacer()
                         }
-
-                        BudgetProgressBar(
-                            progress: summary.budgetRatio,
-                            tint: budgetBarColor,
-                            timeMarker: isCurrentMonth ? summary.timeProgressRatio : nil,
-                            height: 6.5
-                        )
-                    } else {
-                        HStack(spacing: 8) {
-                            Image(systemName: "gauge.with.dots.needle.33percent")
-                                .font(.subheadline)
-                                .foregroundStyle(.tint)
-                            Text("设置月度预算，掌握消费节奏")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("去设置")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tint)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                        }
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .monospacedDigit()
+                    if summary.budgetRemainingCents != nil && !hidden {
+                        BudgetProgressBar(progress: summary.budgetRatio, tint: budgetColor(for: summary.budgetRatio), height: 6)
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.04))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-                        }
-                )
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            // 4. 快捷操作栏
-            layout {
-                Button(action: onOpenQuickRecord) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                        Text("记一笔")
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                }
-                .ledgerAction()
-
-                Button(action: onOpenScanReceipt) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.viewfinder")
-                        Text("识图")
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                }
-                .ledgerAction(prominent: false)
-            }
-            .font(.subheadline.weight(.semibold))
-            .controlSize(.regular)
-            .groupedLedgerActions()
         }
     }
 
-    private func heroSubMetricTile(
-        title: String,
-        cents: Int64,
-        dotColor: Color,
-        valueColor: Color
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
+    private func monthMetric(_ title: String, cents: Int64, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
-                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .font(.system(.callout, design: .rounded, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(valueColor)
+                .foregroundStyle(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.5)
-                }
-        )
         .accessibilityElement(children: .combine)
     }
 
     private func budgetColor(for ratio: Double) -> Color {
-        if ratio >= 1.0 { return financeColors.budgetExceeded }
+        if ratio > 1.0 { return financeColors.budgetExceeded }
         if ratio >= 0.8 { return financeColors.budgetWarning }
         return financeColors.budgetHealthy
+    }
+
+    private func rowBackground(for tx: TransactionSnapshot) -> Color {
+        if case .remove(let snapshot) = ledgerStore.toastMessage?.undo, snapshot.uid == tx.uid {
+            return Color.accentColor.opacity(0.12)
+        }
+        return Color(.secondarySystemGroupedBackground)
+    }
+
+    @ViewBuilder
+    private func transactionActions(_ tx: TransactionSnapshot) -> some View {
+        Button(role: .destructive) {
+            deleteTransaction(tx)
+        } label: {
+            Label("删除", systemImage: "trash")
+        }
+        if tx.type == .expense || tx.type == .income || tx.type == .refund {
+            Button("编辑", systemImage: "pencil") { onSelectTransaction(tx, true) }
+                .tint(.blue)
+        }
+        if tx.type == .expense {
+            Button("退款", systemImage: "arrow.uturn.backward") { onRequestRefund(tx) }
+                .tint(financeColors.refund)
+        }
     }
 
     private func deleteTransaction(_ tx: TransactionSnapshot) {
