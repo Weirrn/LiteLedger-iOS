@@ -29,7 +29,13 @@ enum AppTab: String, CaseIterable, Hashable, Identifiable, Sendable {
 }
 
 enum ActiveSheet: Identifiable {
-    case record(RecordEntryMode, copy: TransactionSnapshot? = nil)
+    case record(
+        RecordEntryMode,
+        copy: TransactionSnapshot? = nil,
+        prefillDraft: RecognizedTransactionDraft? = nil,
+        prefillDedupKey: String? = nil,
+        rememberMerchantRule: Bool = false
+    )
     case detail(TransactionSnapshot, initialEdit: Bool, initialRefund: Bool)
     case templates
     case recurring
@@ -37,12 +43,14 @@ enum ActiveSheet: Identifiable {
     case paymentMethods
     case tagManagement
     case scanReceipt(token: UUID = UUID(), initialImageData: Data? = nil, autoOpenCamera: Bool = false)
+    case quickCapture(sessionId: UUID)
     case aiSettings
     case importBills
 
     var id: String {
         switch self {
-        case .record(let mode, let copy): return "record_\(mode.rawValue)_\(copy?.uid ?? "")"
+        case .record(let mode, let copy, let draft, _, _):
+            return "record_\(mode.rawValue)_\(copy?.uid ?? "")_\(draft?.id ?? "")"
         case .detail(let tx, let edit, let refund): return "detail_\(tx.uid)_\(edit)_\(refund)"
         case .templates: return "templates"
         case .recurring: return "recurring"
@@ -50,6 +58,7 @@ enum ActiveSheet: Identifiable {
         case .paymentMethods: return "payment_methods"
         case .tagManagement: return "tag_management"
         case .scanReceipt(let token, _, _): return "scan_receipt_\(token.uuidString)"
+        case .quickCapture(let sessionId): return "quick_capture_\(sessionId.uuidString)"
         case .aiSettings: return "ai_settings"
         case .importBills: return "import_bills"
         }
@@ -72,6 +81,7 @@ struct RootTabView: View {
     @State private var showQuickPhotoPicker = false
     @State private var quickPickedPhotoItem: PhotosPickerItem?
     private let router = AppNavigationRouter.shared
+    private let captureCoordinator = CaptureCoordinator.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -145,6 +155,9 @@ struct RootTabView: View {
                             budgetSubTab = .loans
                             selectedTab = .budget
                             bottomBarController.onTabChanged(to: .budget)
+                        },
+                        onTriggerQuickCapture: { input in
+                            triggerQuickCapture(input)
                         }
                     )
                 }
@@ -197,8 +210,16 @@ struct RootTabView: View {
                 }
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: {
+            handleSheetDismissed()
+        }) { sheet in
             sheetView(for: sheet)
+        }
+        .onChange(of: captureCoordinator.activeSession?.id) { _, newId in
+            guard let newId else { return }
+            if activeSheet == nil {
+                activeSheet = .quickCapture(sessionId: newId)
+            }
         }
         .task(id: ledgerStore.toastMessage?.id) {
             guard let toast = ledgerStore.toastMessage else { return }
@@ -217,6 +238,8 @@ struct RootTabView: View {
         .onAppear {
             if let route = router.consume() {
                 applyRoute(route)
+            } else if let existingSessionId = captureCoordinator.activeSession?.id, activeSheet == nil {
+                activeSheet = .quickCapture(sessionId: existingSessionId)
             }
         }
     }
@@ -231,13 +254,16 @@ struct RootTabView: View {
     @ViewBuilder
     private func sheetView(for sheet: ActiveSheet) -> some View {
         switch sheet {
-        case .record(let mode, let copy):
+        case .record(let mode, let copy, let prefillDraft, let prefillDedupKey, let rememberRule):
             RecordEntrySheet(
                 ledgerStore: ledgerStore,
                 preferences: preferencesStore,
                 initialMode: mode,
                 copy: copy,
-                defaultDate: defaultDateForSelectedMonth()
+                defaultDate: defaultDateForSelectedMonth(),
+                prefillDraft: prefillDraft,
+                prefillDedupKey: prefillDedupKey,
+                rememberMerchantCategoryOnSave: rememberRule
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -292,6 +318,31 @@ struct RootTabView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
 
+        case .quickCapture:
+            QuickCaptureConfirmSheet(
+                coordinator: captureCoordinator,
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                aiConfigStore: aiConfigStore,
+                onEditMore: { draft, dedupKey, rememberRule in
+                    captureCoordinator.cancelAndCleanup()
+                    activeSheet = .record(
+                        .manual,
+                        prefillDraft: draft,
+                        prefillDedupKey: dedupKey,
+                        rememberMerchantRule: rememberRule
+                    )
+                },
+                onOpenManualEntry: {
+                    activeSheet = .record(.manual)
+                },
+                onOpenAiSettings: {
+                    activeSheet = .aiSettings
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
         case .aiSettings:
             AiSettingsSheet(aiConfigStore: aiConfigStore)
                 .presentationDetents([.large])
@@ -325,6 +376,20 @@ struct RootTabView: View {
 
     private func handleDeepLink(_ url: URL) {
         guard url.scheme?.lowercased() == "liteledger" else { return }
+        if captureCoordinator.handleIncomingURL(
+            url,
+            isAnotherSheetPresented: isNonCaptureSheetPresented,
+            ledgerStore: ledgerStore,
+            preferences: preferencesStore,
+            aiConfigStore: aiConfigStore
+        ) {
+            if !isNonCaptureSheetPresented,
+               let sessionId = captureCoordinator.activeSession?.id,
+               activeSheet == nil {
+                activeSheet = .quickCapture(sessionId: sessionId)
+            }
+            return
+        }
         switch url.host?.lowercased() {
         case "record": applyRoute(.quickRecord)
         case "scan": applyRoute(.quickScan)
@@ -335,12 +400,51 @@ struct RootTabView: View {
         }
     }
 
+    private var isNonCaptureSheetPresented: Bool {
+        guard let activeSheet else { return false }
+        if case .quickCapture = activeSheet { return false }
+        return true
+    }
+
+    private func triggerQuickCapture(_ input: CaptureInput) {
+        captureCoordinator.submit(
+            input: input,
+            isAnotherSheetPresented: isNonCaptureSheetPresented,
+            ledgerStore: ledgerStore,
+            preferences: preferencesStore,
+            aiConfigStore: aiConfigStore
+        )
+        if !isNonCaptureSheetPresented, let sessionId = captureCoordinator.activeSession?.id {
+            activeSheet = .quickCapture(sessionId: sessionId)
+        }
+    }
+
+    private func handleSheetDismissed() {
+        // 若用户下拉关闭了快捷记账确认页，清理临时会话
+        if captureCoordinator.activeSession != nil, activeSheet == nil {
+            captureCoordinator.cancelAndCleanup()
+        }
+        // 如果用户正在编辑其他表单期间收到了快捷记账请求，表单关闭后平滑承接排队请求
+        if captureCoordinator.queuedInput != nil, activeSheet == nil {
+            captureCoordinator.acceptQueuedInput(
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                aiConfigStore: aiConfigStore
+            )
+            if let nextId = captureCoordinator.activeSession?.id {
+                activeSheet = .quickCapture(sessionId: nextId)
+            }
+        }
+    }
+
     private func applyRoute(_ route: AppNavigationRouter.PendingRoute) {
         switch route {
         case .quickRecord:
             activeSheet = .record(.manual)
         case .quickScan:
             activeSheet = .scanReceipt()
+        case .quickCapture(let input):
+            triggerQuickCapture(input)
         case .budget:
             budgetSubTab = .budget
             selectedTab = .budget

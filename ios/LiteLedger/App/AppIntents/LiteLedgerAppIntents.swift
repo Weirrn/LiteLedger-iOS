@@ -11,6 +11,7 @@ final class AppNavigationRouter {
     enum PendingRoute: Equatable {
         case quickRecord
         case quickScan
+        case quickCapture(CaptureInput)
         case budget
         case loans
         case templates
@@ -65,6 +66,36 @@ struct OpenBudgetIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         AppNavigationRouter.shared.trigger(.budget)
+        return .result()
+    }
+}
+
+/// 快捷指令（独立安装版扩展 · 方案 C）：直接接收系统 OCR 文字并拉起轻记确认面板（严禁静默入账）
+struct CapturePaymentTextIntent: AppIntent {
+    static let title: LocalizedStringResource = "识别账单文字"
+    static let description = IntentDescription("接收快捷指令从截屏提取的支付文字，打开轻记并展示确认记账面板（人工确认后才入账）。")
+    static let openAppWhenRun: Bool = true
+
+    @Parameter(title: "支付页面文字")
+    var paymentText: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let trimmed = paymentText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let input: CaptureInput
+        if trimmed.isEmpty {
+            input = .clipboardPrompt(requestId: UUID().uuidString)
+        } else {
+            let truncated = trimmed.count > CaptureRouter.maxUrlTextLength
+            input = .text(
+                rawText: String(trimmed.prefix(CaptureRouter.maxUrlTextLength)),
+                source: .appIntent,
+                platformHint: nil,
+                requestId: UUID().uuidString,
+                wasTruncated: truncated
+            )
+        }
+        AppNavigationRouter.shared.trigger(.quickCapture(input))
         return .result()
     }
 }

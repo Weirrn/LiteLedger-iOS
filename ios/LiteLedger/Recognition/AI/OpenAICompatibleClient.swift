@@ -14,6 +14,64 @@ enum OpenAICompatibleClient {
         let imageDataUrl: String?
         let customCategories: [CustomCategoryDef]
         let paymentMethods: [String]
+        let merchantRules: [MerchantCategoryRule]
+        let existingTransactions: [TransactionSnapshot]
+        let paymentPlatform: PaymentPlatform
+        let entrySource: CaptureEntrySource
+        let textFingerprint: String
+
+        init(
+            provider: AiProviderType,
+            endpoint: ProviderEndpointConfig,
+            apiKey: String,
+            imageHash: String,
+            rawOcrText: String,
+            maskedOcrText: String,
+            maskedFields: [String],
+            imageDataUrl: String?,
+            customCategories: [CustomCategoryDef],
+            paymentMethods: [String],
+            merchantRules: [MerchantCategoryRule] = [],
+            existingTransactions: [TransactionSnapshot] = [],
+            paymentPlatform: PaymentPlatform = .unknown,
+            entrySource: CaptureEntrySource = .photoLibrary,
+            textFingerprint: String = ""
+        ) {
+            self.provider = provider
+            self.endpoint = endpoint
+            self.apiKey = apiKey
+            self.imageHash = imageHash
+            self.rawOcrText = rawOcrText
+            self.maskedOcrText = maskedOcrText
+            self.maskedFields = maskedFields
+            self.imageDataUrl = imageDataUrl
+            self.customCategories = customCategories
+            self.paymentMethods = paymentMethods
+            self.merchantRules = merchantRules
+            self.existingTransactions = existingTransactions
+            self.paymentPlatform = paymentPlatform
+            self.entrySource = entrySource
+            self.textFingerprint = textFingerprint
+        }
+    }
+
+    /// 精确十进制金额解码（同时兼容 JSON 数字与字符串，避免 Double 精度误差）
+    private struct FlexibleDecimalValue: Decodable {
+        let cents: Int64
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let str = try? container.decode(String.self) {
+                self.cents = Formatters.parseYuanToCents(str) ?? 0
+            } else if let dec = try? container.decode(Decimal.self), !dec.isNaN, dec > 0 {
+                var multiplied = dec * 100
+                var rounded = Decimal()
+                NSDecimalRound(&rounded, &multiplied, 0, .plain)
+                self.cents = max(0, NSDecimalNumber(decimal: rounded).int64Value)
+            } else {
+                self.cents = 0
+            }
+        }
     }
 
     private struct AiRootResponse: Decodable {
@@ -23,7 +81,7 @@ enum OpenAICompatibleClient {
     }
 
     private struct AiTxItem: Decodable {
-        let amount: Double?
+        let amount: FlexibleDecimalValue?
         let currency: String?
         let type: String?
         let merchant: String?
@@ -31,8 +89,8 @@ enum OpenAICompatibleClient {
         let subCategory: String?
         let paymentMethod: String?
         let transactionTime: String?
-        let originalAmount: Double?
-        let discountAmount: Double?
+        let originalAmount: FlexibleDecimalValue?
+        let discountAmount: FlexibleDecimalValue?
         let remark: String?
         let counterparty: String?
         let transactionId: String?
@@ -91,39 +149,66 @@ enum OpenAICompatibleClient {
         let isBill = parsed.isBill ?? false
         let drafts: [RecognizedTransactionDraft] = (parsed.transactions ?? []).map { item in
             let txType = mapAiType(item.type)
-            let amountCents = doubleToCents(item.amount)
-            let origCents = doubleToCents(item.originalAmount)
-            let discCents = doubleToCents(item.discountAmount)
+            let amountCents = item.amount?.cents ?? 0
+            let origCents = item.originalAmount?.cents ?? 0
+            let discCents = item.discountAmount?.cents ?? 0
             let merchant = item.merchant?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let remark = item.remark?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let cat = CategoryClassifier.resolveExistingCategory(
+
+            // 用户显式商户分类规则（第一级）始终优先于 AI 推荐
+            let userRule = MerchantCategoryMatcher.matchUserRuleOnly(
                 type: txType,
-                aiCategory: item.category,
-                aiSubCategory: item.subCategory,
                 merchant: merchant,
-                remark: remark,
+                userRules: context.merchantRules,
                 customCategories: context.customCategories
             )
+            let resolvedCategoryId: String
+            let resolvedCategoryName: String
+            let matchSource: CategoryMatchSource
+            if let userRule {
+                resolvedCategoryId = userRule.categoryId
+                resolvedCategoryName = userRule.categoryName
+                matchSource = .userRule
+            } else {
+                let aiCat = CategoryClassifier.resolveExistingCategory(
+                    type: txType,
+                    aiCategory: item.category,
+                    aiSubCategory: item.subCategory,
+                    merchant: merchant,
+                    remark: remark,
+                    customCategories: context.customCategories
+                )
+                resolvedCategoryId = aiCat.categoryId
+                resolvedCategoryName = aiCat.categoryName
+                matchSource = .cloudAi
+            }
+
             let date = item.transactionTime.flatMap { BillParser.extractDate(rawText: $0) }
-            let pay = item.paymentMethod.map { BillParser.normalizePaymentMethod(rawText: $0, available: context.paymentMethods) } ?? ""
+            let pay = item.paymentMethod.map {
+                BillParser.normalizePaymentMethod(rawText: $0, platform: context.paymentPlatform, available: context.paymentMethods)
+            } ?? ""
             let rawDraft = RecognizedTransactionDraft(
                 amountCents: amountCents,
                 currency: item.currency ?? "CNY",
                 type: txType,
                 merchant: merchant,
-                categoryId: cat.categoryId,
-                categoryName: cat.categoryName,
+                categoryId: resolvedCategoryId,
+                categoryName: resolvedCategoryName,
                 subCategory: item.subCategory,
                 paymentMethod: pay.isEmpty ? (item.paymentMethod ?? "") : pay,
                 transactionDate: date ?? Date(),
                 originalAmountCents: origCents,
                 discountCents: discCents,
-                remark: remark.isEmpty ? merchant : remark,
+                remark: remark,
                 counterparty: item.counterparty ?? "",
                 transactionId: item.transactionId,
                 confidence: item.confidence ?? 0.88,
                 needsReview: item.needsReview ?? false,
-                uncertainFields: item.uncertainFields ?? []
+                uncertainFields: item.uncertainFields ?? [],
+                paymentPlatform: context.paymentPlatform,
+                statusHint: txType == .refund ? .refunded : .succeeded,
+                categoryMatchSource: matchSource,
+                entrySource: context.entrySource
             )
             return RecognitionValidator.validateAndNormalize(draft: rawDraft, customCategories: context.customCategories)
         }
@@ -141,7 +226,11 @@ enum OpenAICompatibleClient {
             tokenUsage: tokenUsage,
             paymentFailedDetected: false,
             maskedFields: context.maskedFields,
-            fromCache: false
+            fromCache: false,
+            textFingerprint: context.textFingerprint,
+            paymentPlatform: context.paymentPlatform,
+            statusHint: isBill ? .succeeded : .unknown,
+            entrySource: context.entrySource
         )
     }
 
@@ -268,10 +357,5 @@ enum OpenAICompatibleClient {
         case "borrow_repay": return .borrowRepay
         default: return .expense
         }
-    }
-
-    private static func doubleToCents(_ value: Double?) -> Int64 {
-        guard let value, value > 0, value.isFinite else { return 0 }
-        return Int64((value * 100.0).rounded())
     }
 }

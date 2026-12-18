@@ -20,4 +20,5 @@
 
 ## 活动变更（`docs/changes/`）
 
+- [快捷自动记账](changes/quick-capture.md)：当前状态为「源码与单测已完成并通过本地静态检查，待构建与真机验收」，兼容 LiveContainer 与独立安装的快捷指令截屏识账、4 级智能分类、重复检测与 Bottom Sheet 确认面板；专题文档见 `docs/features/quick-capture/`（[需求](features/quick-capture/requirements.md)、[设计](features/quick-capture/design.md)、[任务](features/quick-capture/tasks.md)、[用例](features/quick-capture/test-cases.md)、[快捷指令教程](features/quick-capture/shortcuts-setup.md)）。
 - [iPhone 记账界面升级](changes/ios-native-ui.md)：当前状态为「云端构建与单测通过，待真机验收」，包含明细/预算/快速记账/撤销与统计分周期改版的实施记录及最新交接点。

@@ -17,6 +17,7 @@ struct SettingsScreen: View {
     let onOpenRecurring: () -> Void
     let onOpenBillImport: () -> Void
     let onOpenLoans: () -> Void
+    let onTriggerQuickCapture: (CaptureInput) -> Void
 
     @State private var exportDocument: LedgerExportDocument?
     @State private var exportContentType: UTType = .json
@@ -71,13 +72,20 @@ struct SettingsScreen: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
-                    ShortcutsGuideView()
+                    QuickCaptureSettingsView(
+                        ledgerStore: ledgerStore,
+                        preferences: preferences,
+                        aiConfigStore: aiConfigStore,
+                        onOpenAiSettings: onOpenAiSettings,
+                        onTriggerCapture: onTriggerQuickCapture
+                    )
                 } label: {
                     SettingsActionRow(
-                        icon: "command",
+                        icon: "bolt.badge.automatic.fill",
                         iconColor: .indigo,
-                        title: "快捷指令与操作按钮",
-                        subtitle: "支持 Siri、操作按钮与轻点背面",
+                        title: "快捷记账",
+                        subtitle: "轻点背面截屏识账、LiveContainer 与规则",
+                        trailingText: preferences.merchantCategoryRules.isEmpty ? nil : "\(preferences.merchantCategoryRules.count) 条规则",
                         showChevron: false
                     )
                 }
@@ -550,65 +558,6 @@ private struct AppearanceSettingsView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle("外观与体验")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 独立二级页：快捷指令与操作按钮说明（对应真实已注册的 App Intents）
-
-private struct ShortcutsGuideView: View {
-    var body: some View {
-        List {
-            Section {
-                shortcutItem(
-                    icon: "plus.circle.fill",
-                    color: .green,
-                    title: "记一笔",
-                    phrase: "“用轻记记一笔” · 直接弹出手动记账"
-                )
-                shortcutItem(
-                    icon: "doc.text.viewfinder",
-                    color: .purple,
-                    title: "识图记账",
-                    phrase: "“用轻记识图记账” · 快速调用 OCR 与 AI 识图"
-                )
-                shortcutItem(
-                    icon: "chart.pie.fill",
-                    color: .blue,
-                    title: "查看本月预算",
-                    phrase: "“查看轻记本月预算” · 直达预算与消费节奏"
-                )
-            } header: {
-                Text("已内置快捷指令")
-            }
-
-            Section {
-                Text("1. 打开系统「设置」→「操作按钮」→ 选择「快捷指令」，绑定「轻记 · 记一笔」或「识图记账」。")
-                Text("2. 或在「设置」→「辅助功能」→「触控」→「轻点背面」中绑定上述快捷指令，随时随地一键触发。")
-            } header: {
-                Text("快速绑定步骤")
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-        }
-        .listStyle(.insetGrouped)
-        .observeBottomBarScroll(for: .settings)
-        .toolbar(.hidden, for: .tabBar)
-        .navigationTitle("快捷指令与操作按钮")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func shortcutItem(icon: String, color: Color, title: String, phrase: String) -> some View {
-        HStack(spacing: 12) {
-            SettingsIconBadge(systemImage: icon, color: color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                Text(phrase)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
     }
 }
 

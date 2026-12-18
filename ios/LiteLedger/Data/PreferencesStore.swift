@@ -17,6 +17,8 @@ final class PreferencesStore {
         static let incomeCategoryOrder = "pref_income_category_order_json"
         static let billTags = "pref_bill_tags_json"
         static let lastBackupTimestamp = "pref_last_backup_timestamp"
+        static let merchantCategoryRules = "pref_merchant_category_rules_json"
+        static let liveContainerLaunchURL = "pref_quick_capture_lc_launch_url"
     }
 
     private let defaults: UserDefaults
@@ -71,6 +73,14 @@ final class PreferencesStore {
         }
     }
 
+    var merchantCategoryRules: [MerchantCategoryRule] {
+        didSet { Self.encode(merchantCategoryRules, forKey: Keys.merchantCategoryRules, in: defaults) }
+    }
+
+    var liveContainerLaunchURL: String {
+        didSet { defaults.set(liveContainerLaunchURL, forKey: Keys.liveContainerLaunchURL) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
@@ -96,6 +106,8 @@ final class PreferencesStore {
         } else {
             self.lastBackupDate = nil
         }
+        self.merchantCategoryRules = Self.decode([MerchantCategoryRule].self, forKey: Keys.merchantCategoryRules, in: defaults) ?? []
+        self.liveContainerLaunchURL = defaults.string(forKey: Keys.liveContainerLaunchURL) ?? ""
     }
 
     func addOrUpdateCustomCategory(_ def: CustomCategoryDef) {
@@ -170,6 +182,59 @@ final class PreferencesStore {
         } else {
             expenseCategoryOrder = ids
         }
+    }
+
+    func upsertMerchantCategoryRule(
+        merchant: String,
+        type: TransactionType,
+        categoryId: String,
+        now: Date = Date()
+    ) {
+        let display = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = MerchantCategoryMatcher.normalizeMerchant(display)
+        guard normalized.count >= 2, !categoryId.isEmpty else { return }
+        let effectiveType: TransactionType = type == .income ? .income : .expense
+
+        var rules = merchantCategoryRules
+        if let idx = rules.firstIndex(where: {
+            $0.normalizedMerchant == normalized && $0.transactionType == effectiveType
+        }) {
+            rules[idx].displayMerchant = display
+            rules[idx].categoryId = categoryId
+            rules[idx].updatedAt = now
+        } else {
+            rules.insert(
+                MerchantCategoryRule(
+                    normalizedMerchant: normalized,
+                    displayMerchant: display,
+                    transactionType: effectiveType,
+                    categoryId: categoryId,
+                    updatedAt: now
+                ),
+                at: 0
+            )
+        }
+        merchantCategoryRules = rules
+    }
+
+    func updateMerchantCategoryRule(_ rule: MerchantCategoryRule, now: Date = Date()) {
+        let display = rule.displayMerchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = MerchantCategoryMatcher.normalizeMerchant(display)
+        guard normalized.count >= 2 else { return }
+
+        var rules = merchantCategoryRules.filter { $0.id != rule.id }
+        // 若修改后的商户名与另一条规则重合，保留最新规则
+        rules.removeAll { $0.normalizedMerchant == normalized && $0.transactionType == rule.transactionType }
+        var updated = rule
+        updated.displayMerchant = display
+        updated.normalizedMerchant = normalized
+        updated.updatedAt = now
+        rules.insert(updated, at: 0)
+        merchantCategoryRules = rules
+    }
+
+    func deleteMerchantCategoryRule(id: String) {
+        merchantCategoryRules = merchantCategoryRules.filter { $0.id != id }
     }
 
     private static func encode<T: Encodable>(_ value: T, forKey key: String, in defaults: UserDefaults) {

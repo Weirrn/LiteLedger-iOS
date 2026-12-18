@@ -6,7 +6,8 @@ enum OrchestratedRecognitionOutcome: Sendable {
     case cloudKeyRequired(localResult: BillRecognitionResult, activeProvider: AiProviderType, reason: String)
 }
 
-/// 识图编排器：Apple Vision 本地 OCR -> 规则解析 -> 按需脱敏调用云端 AI -> 自动降级 -> 重复账单检测
+/// 统一账单识别编排器（相册截图 / 拍照 / 快捷指令 OCR 文本 / 剪贴板文本 均复用此管线）：
+/// 本地 OCR 或文本清洗 -> 规则解析 + 3 级本地智能分类 -> 按需脱敏调用云端 AI -> 自动降级 -> 重复账单检测
 @MainActor
 final class RecognitionOrchestrator {
     private let aiConfigStore: AiConfigStore
@@ -16,23 +17,110 @@ final class RecognitionOrchestrator {
         self.aiConfigStore = aiConfigStore
     }
 
+    /// 统一 CaptureInput 入口（供快捷记账、剪贴板导入、相册与拍照统一调用）
+    func recognize(
+        input: CaptureInput,
+        existingTransactions: [TransactionSnapshot],
+        customCategories: [CustomCategoryDef],
+        paymentMethods: [String],
+        merchantRules: [MerchantCategoryRule] = [],
+        forceCloudAi: Bool = false,
+        onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
+    ) async throws -> OrchestratedRecognitionOutcome {
+        switch input {
+        case .image(let data, let entrySource, let requestId):
+            guard let image = UIImage(data: data) else {
+                throw AiProviderError.invalidEndpoint("无法读取图片内容，请重新选择或拍摄。")
+            }
+            let hash = VisionOcrEngine.computeImageHash(data: data)
+            return try await recognizeCore(
+                imageHash: hash,
+                entrySource: entrySource,
+                platformHint: nil,
+                requestId: requestId,
+                allowVisionUpload: true,
+                runLocalOcr: { try await VisionOcrEngine.recognize(image: image) },
+                encodeImageDataUrl: { VisionOcrEngine.encodeImageDataUrl(image: image) },
+                existingTransactions: existingTransactions,
+                customCategories: customCategories,
+                paymentMethods: paymentMethods,
+                merchantRules: merchantRules,
+                forceCloudAi: forceCloudAi,
+                onStageChanged: onStageChanged
+            )
+
+        case .text(let rawText, let entrySource, let platformHint, let requestId, let wasTruncated):
+            let normalized = TextNormalizer.normalize(rawText: rawText)
+            var doc = normalized.document
+            if doc.fullText.isEmpty && !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                doc = OcrDocument(fullText: rawText)
+            }
+            let outcome = try await recognizeCore(
+                imageHash: "",
+                entrySource: entrySource,
+                platformHint: platformHint,
+                requestId: requestId,
+                allowVisionUpload: false,
+                runLocalOcr: { doc },
+                encodeImageDataUrl: { nil },
+                existingTransactions: existingTransactions,
+                customCategories: customCategories,
+                paymentMethods: paymentMethods,
+                merchantRules: merchantRules,
+                forceCloudAi: forceCloudAi,
+                onStageChanged: onStageChanged
+            )
+            if wasTruncated {
+                return appendTruncationNotice(to: outcome)
+            }
+            return outcome
+
+        case .clipboardPrompt:
+            let emptyResult = BillRecognitionResult(
+                isBill: false,
+                transactions: [],
+                warnings: ["请点击下方「粘贴并识别」按钮导入剪贴板中的支付文字。"],
+                source: .shortcutLocal,
+                imageHash: "",
+                rawOcrText: "",
+                reliabilityScore: 0,
+                fallbackReason: nil,
+                tokenUsage: nil,
+                paymentFailedDetected: false,
+                maskedFields: [],
+                fromCache: false,
+                textFingerprint: "",
+                paymentPlatform: .unknown,
+                statusHint: .unknown,
+                entrySource: .clipboard
+            )
+            return .completed(emptyResult)
+        }
+    }
+
     func recognizeImage(
         _ image: UIImage,
         imageData: Data?,
         existingTransactions: [TransactionSnapshot],
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
+        merchantRules: [MerchantCategoryRule] = [],
         forceCloudAi: Bool = false,
         onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
     ) async throws -> OrchestratedRecognitionOutcome {
         let hash = imageData.map { VisionOcrEngine.computeImageHash(data: $0) } ?? UUID().uuidString
-        return try await recognize(
+        return try await recognizeCore(
             imageHash: hash,
+            entrySource: .photoLibrary,
+            platformHint: nil,
+            requestId: nil,
+            allowVisionUpload: true,
             runLocalOcr: { try await VisionOcrEngine.recognize(image: image) },
             encodeImageDataUrl: { VisionOcrEngine.encodeImageDataUrl(image: image) },
             existingTransactions: existingTransactions,
             customCategories: customCategories,
             paymentMethods: paymentMethods,
+            merchantRules: merchantRules,
             forceCloudAi: forceCloudAi,
             onStageChanged: onStageChanged
         )
@@ -43,81 +131,101 @@ final class RecognitionOrchestrator {
         existingTransactions: [TransactionSnapshot],
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
+        merchantRules: [MerchantCategoryRule] = [],
         onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
     ) async throws -> OrchestratedRecognitionOutcome {
         let doc = OcrDocument(fullText: preset.sampleOcrText)
-        return try await recognize(
+        return try await recognizeCore(
             imageHash: "sample_\(preset.id)",
+            entrySource: .testSample,
+            platformHint: nil,
+            requestId: nil,
+            allowVisionUpload: false,
             runLocalOcr: { doc },
             encodeImageDataUrl: { nil },
             existingTransactions: existingTransactions,
             customCategories: customCategories,
             paymentMethods: paymentMethods,
+            merchantRules: merchantRules,
             forceCloudAi: false,
             onStageChanged: onStageChanged
         )
     }
 
-    func recognize(
+    private func recognizeCore(
         imageHash: String,
+        entrySource: CaptureEntrySource,
+        platformHint: PaymentPlatform?,
+        requestId: String?,
+        allowVisionUpload: Bool,
         runLocalOcr: () async throws -> OcrDocument,
         encodeImageDataUrl: () -> String?,
         existingTransactions: [TransactionSnapshot],
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
-        forceCloudAi: Bool = false,
+        merchantRules: [MerchantCategoryRule],
+        forceCloudAi: Bool,
         onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
     ) async throws -> OrchestratedRecognitionOutcome {
         let config = aiConfigStore.config
         let effectiveMode: RecognitionMode = forceCloudAi ? .cloudAI : config.recognitionMode
         let endpoint = config.currentEndpoint()
-        let cacheKey = "\(imageHash)|\(effectiveMode.rawValue)|\(config.cloudAiEnabled)|\(config.activeProvider.rawValue)|\(endpoint.modelId)|\(forceCloudAi)"
 
-        if !forceCloudAi, let cached = resultCache[cacheKey] {
-            var refreshed = attachDuplicates(to: cached, existing: existingTransactions)
+        // Step 1: 免费本地 Apple Vision 中文 OCR 或直接接收快捷指令文本
+        if allowVisionUpload {
+            onStageChanged(.localOcr)
+        }
+        let ocrDoc = try await runLocalOcr()
+        let textFingerprint = TextNormalizer.computeTextFingerprint(ocrDoc.fullText)
+        let cacheIdentity = !imageHash.isEmpty ? "img:\(imageHash)" : "txt:\(textFingerprint)"
+        let rulesSignature = "\(merchantRules.count)_\(merchantRules.first?.updatedAt.timeIntervalSince1970 ?? 0)"
+        let cacheKey = "\(cacheIdentity)|\(effectiveMode.rawValue)|\(config.cloudAiEnabled)|\(config.activeProvider.rawValue)|\(endpoint.modelId)|\(forceCloudAi)|\(rulesSignature)"
+
+        if !forceCloudAi, !cacheIdentity.hasSuffix(":"), let cached = resultCache[cacheKey] {
+            var refreshed = attachDuplicates(to: cached, requestId: requestId, existing: existingTransactions)
             refreshed.fromCache = true
             return .completed(refreshed)
         }
 
-        // Step 1: 免费本地 Apple Vision 中文 OCR
-        onStageChanged(.localOcr)
-        let ocrDoc = try await runLocalOcr()
-
-        // Step 2: 本地规则解析
+        // Step 2: 本地规则解析 + 1~3 级智能分类
         onStageChanged(.localParsing)
         let localResult = BillParser.parse(
             document: ocrDoc,
             imageHash: imageHash,
             customCategories: customCategories,
-            paymentMethods: paymentMethods
+            paymentMethods: paymentMethods,
+            merchantRules: merchantRules,
+            existingTransactions: existingTransactions,
+            platformHint: platformHint,
+            entrySource: entrySource
         )
 
         // Step 3: 纯离线模式严禁联网
         if effectiveMode == .offlineOnly {
-            let withDupes = attachDuplicates(to: localResult, existing: existingTransactions)
+            let withDupes = attachDuplicates(to: localResult, requestId: requestId, existing: existingTransactions)
             cache(withDupes, forKey: cacheKey)
             return .completed(withDupes)
         }
 
-        // Step 4: 可靠度门控
+        // Step 4: 可靠度门控（本地已可靠或已明确拦截失败/待支付时不联网）
         let shouldCallCloud: Bool = forceCloudAi || effectiveMode == .cloudAI || (effectiveMode == .smart && !isLocalReliable(localResult))
         if !shouldCallCloud {
-            let withDupes = attachDuplicates(to: localResult, existing: existingTransactions)
+            let withDupes = attachDuplicates(to: localResult, requestId: requestId, existing: existingTransactions)
             cache(withDupes, forKey: cacheKey)
             return .completed(withDupes)
         }
 
-        // Step 5: 检查云端配置与 API Key
+        // Step 5: 检查云端授权与 API Key
         let apiKey = aiConfigStore.apiKey(for: config.activeProvider)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cloudAuthorized = config.cloudAiEnabled || forceCloudAi
-        if !forceCloudAi && effectiveMode == .smart && (!cloudAuthorized || apiKey.isEmpty) {
-            let withDupes = attachDuplicates(to: localResult, existing: existingTransactions)
+        if !forceCloudAi && (!cloudAuthorized || apiKey.isEmpty) {
+            let withDupes = attachDuplicates(to: localResult, requestId: requestId, existing: existingTransactions)
             cache(withDupes, forKey: cacheKey)
             return .completed(withDupes)
         }
 
         if apiKey.isEmpty {
-            let withDupes = attachDuplicates(to: localResult, existing: existingTransactions)
+            let withDupes = attachDuplicates(to: localResult, requestId: requestId, existing: existingTransactions)
             return .cloudKeyRequired(
                 localResult: withDupes,
                 activeProvider: config.activeProvider,
@@ -125,33 +233,39 @@ final class RecognitionOrchestrator {
             )
         }
 
-        // Step 6: 调用云端 AI（优先脱敏文本，必要且已授权时发原图）
+        // Step 6: 调用云端 AI（优先脱敏文本，快捷指令纯文本通道绝不发图；失败自动回退本地）
         do {
             let aiResult = try await invokeCloudAi(
                 config: config,
                 endpoint: endpoint,
                 apiKey: apiKey,
                 imageHash: imageHash,
+                textFingerprint: textFingerprint,
+                paymentPlatform: localResult.paymentPlatform,
+                entrySource: entrySource,
                 ocrDoc: ocrDoc,
+                allowVisionUpload: allowVisionUpload,
                 encodeImageDataUrl: encodeImageDataUrl,
                 customCategories: customCategories,
                 paymentMethods: paymentMethods,
-                forceVision: forceCloudAi && (!config.preferOcrTextForAi || ocrDoc.fullText.count < 30),
+                merchantRules: merchantRules,
+                existingTransactions: existingTransactions,
+                forceVision: allowVisionUpload && forceCloudAi && (!config.preferOcrTextForAi || ocrDoc.fullText.count < 30),
                 onStageChanged: onStageChanged
             )
             if let usage = aiResult.tokenUsage {
                 aiConfigStore.recordTokenUsage(usage)
             }
-            let withDupes = attachDuplicates(to: aiResult, existing: existingTransactions)
+            let withDupes = attachDuplicates(to: aiResult, requestId: requestId, existing: existingTransactions)
             cache(withDupes, forKey: cacheKey)
             return .completed(withDupes)
         } catch {
-            if config.autoFallbackToLocal {
+            if config.autoFallbackToLocal || !forceCloudAi {
                 var fallback = localResult
                 fallback.source = .localFallback
                 fallback.fallbackReason = error.localizedDescription
-                fallback.warnings = ["已自动回退本地识别：\(error.localizedDescription)"] + fallback.warnings
-                let withDupes = attachDuplicates(to: fallback, existing: existingTransactions)
+                fallback.warnings = ["云端 AI 暂不可用，已自动回退本地识别。"] + fallback.warnings
+                let withDupes = attachDuplicates(to: fallback, requestId: requestId, existing: existingTransactions)
                 return .completed(withDupes)
             } else {
                 throw error
@@ -164,33 +278,45 @@ final class RecognitionOrchestrator {
         endpoint: ProviderEndpointConfig,
         apiKey: String,
         imageHash: String,
+        textFingerprint: String,
+        paymentPlatform: PaymentPlatform,
+        entrySource: CaptureEntrySource,
         ocrDoc: OcrDocument,
+        allowVisionUpload: Bool,
         encodeImageDataUrl: () -> String?,
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
+        merchantRules: [MerchantCategoryRule],
+        existingTransactions: [TransactionSnapshot],
         forceVision: Bool,
         onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
     ) async throws -> BillRecognitionResult {
         let maskResult = PrivacyMasker.maskForCloudTextAnalysis(ocrDoc.fullText)
-        let hasRichText = ocrDoc.fullText.count >= 24 && ocrDoc.lines.count >= 3
+        let hasRichText = ocrDoc.fullText.count >= 20 && ocrDoc.lines.count >= 2
 
-        if config.preferOcrTextForAi && hasRichText && !forceVision && !maskResult.mayAffectRecognition {
+        let textContext = OpenAICompatibleClient.RequestContext(
+            provider: config.activeProvider,
+            endpoint: endpoint,
+            apiKey: apiKey,
+            imageHash: imageHash,
+            rawOcrText: ocrDoc.fullText,
+            maskedOcrText: maskResult.sanitizedText,
+            maskedFields: maskResult.maskedFields,
+            imageDataUrl: nil,
+            customCategories: customCategories,
+            paymentMethods: paymentMethods,
+            merchantRules: merchantRules,
+            existingTransactions: existingTransactions,
+            paymentPlatform: paymentPlatform,
+            entrySource: entrySource,
+            textFingerprint: textFingerprint
+        )
+
+        // 纯文本通道（快捷指令/剪贴板）或用户优先脱敏文本时，仅发送脱敏文本
+        if !allowVisionUpload || (config.preferOcrTextForAi && hasRichText && !forceVision && !maskResult.mayAffectRecognition) {
             onStageChanged(.cloudAiText)
-            let textResult = try await OpenAICompatibleClient.recognize(
-                context: .init(
-                    provider: config.activeProvider,
-                    endpoint: endpoint,
-                    apiKey: apiKey,
-                    imageHash: imageHash,
-                    rawOcrText: ocrDoc.fullText,
-                    maskedOcrText: maskResult.sanitizedText,
-                    maskedFields: maskResult.maskedFields,
-                    imageDataUrl: nil,
-                    customCategories: customCategories,
-                    paymentMethods: paymentMethods
-                )
-            )
-            if textResult.isBill && !textResult.hasNeedsReview {
+            let textResult = try await OpenAICompatibleClient.recognize(context: textContext)
+            if !allowVisionUpload || (textResult.isBill && !textResult.hasNeedsReview) {
                 return textResult
             }
             if !config.cloudImageConsentAccepted {
@@ -203,20 +329,7 @@ final class RecognitionOrchestrator {
         if !config.cloudImageConsentAccepted {
             if !ocrDoc.fullText.isEmpty {
                 onStageChanged(.cloudAiText)
-                return try await OpenAICompatibleClient.recognize(
-                    context: .init(
-                        provider: config.activeProvider,
-                        endpoint: endpoint,
-                        apiKey: apiKey,
-                        imageHash: imageHash,
-                        rawOcrText: ocrDoc.fullText,
-                        maskedOcrText: maskResult.sanitizedText,
-                        maskedFields: maskResult.maskedFields,
-                        imageDataUrl: nil,
-                        customCategories: customCategories,
-                        paymentMethods: paymentMethods
-                    )
-                )
+                return try await OpenAICompatibleClient.recognize(context: textContext)
             }
             throw AiProviderError.invalidEndpoint("图片未提取到文字且尚未开启原图上传授权，请在 AI 设置中开启或手动记账。")
         }
@@ -236,20 +349,33 @@ final class RecognitionOrchestrator {
                 maskedFields: maskResult.maskedFields,
                 imageDataUrl: dataUrl,
                 customCategories: customCategories,
-                paymentMethods: paymentMethods
+                paymentMethods: paymentMethods,
+                merchantRules: merchantRules,
+                existingTransactions: existingTransactions,
+                paymentPlatform: paymentPlatform,
+                entrySource: entrySource,
+                textFingerprint: textFingerprint
             )
         )
     }
 
     private func isLocalReliable(_ result: BillRecognitionResult) -> Bool {
-        if result.paymentFailedDetected { return true }
+        if result.paymentFailedDetected || result.statusHint.isBlocking { return true }
         guard result.isBill, !result.transactions.isEmpty, result.reliabilityScore >= 0.72 else { return false }
         return result.transactions.allSatisfy {
-            $0.amountCents > 0 && !$0.merchant.isEmpty && !$0.uncertainFields.contains("amount") && !$0.uncertainFields.contains("merchant")
+            $0.amountCents > 0
+                && !$0.merchant.isEmpty
+                && !$0.uncertainFields.contains("amount")
+                && !$0.uncertainFields.contains("merchant")
+                && !$0.uncertainFields.contains("type")
         }
     }
 
-    private func attachDuplicates(to result: BillRecognitionResult, existing: [TransactionSnapshot]) -> BillRecognitionResult {
+    private func attachDuplicates(
+        to result: BillRecognitionResult,
+        requestId: String?,
+        existing: [TransactionSnapshot]
+    ) -> BillRecognitionResult {
         guard !result.transactions.isEmpty && !existing.isEmpty else { return result }
         var copy = result
         copy.transactions = result.transactions.map { draft in
@@ -257,11 +383,25 @@ final class RecognitionOrchestrator {
             d.duplicateMatches = DuplicateBillDetector.detectDuplicates(
                 draft: draft,
                 imageHash: result.imageHash,
+                textFingerprint: result.textFingerprint,
+                requestId: requestId,
                 existingTransactions: existing
             )
             return d
         }
         return copy
+    }
+
+    private func appendTruncationNotice(to outcome: OrchestratedRecognitionOutcome) -> OrchestratedRecognitionOutcome {
+        let notice = "传入文本超过上限，已自动截断至 \(CaptureRouter.maxUrlTextLength) 字符进行识别。"
+        switch outcome {
+        case .completed(var res):
+            if !res.warnings.contains(notice) { res.warnings.insert(notice, at: 0) }
+            return .completed(res)
+        case .cloudKeyRequired(var localRes, let provider, let reason):
+            if !localRes.warnings.contains(notice) { localRes.warnings.insert(notice, at: 0) }
+            return .cloudKeyRequired(localResult: localRes, activeProvider: provider, reason: reason)
+        }
     }
 
     private func cache(_ result: BillRecognitionResult, forKey key: String) {

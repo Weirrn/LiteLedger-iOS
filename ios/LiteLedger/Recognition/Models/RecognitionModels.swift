@@ -188,6 +188,7 @@ struct OcrDocument: Sendable {
 
 enum RecognitionSource: String, Sendable {
     case localOcr = "本地 Vision OCR 识别"
+    case shortcutLocal = "快捷指令本地解析"
     case cloudAiText = "AI 文本智能识别"
     case cloudAiVision = "AI 视觉智能识别"
     case localFallback = "本地识别（AI 降级）"
@@ -231,6 +232,11 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
     var uncertainFields: [String]
     var selectedForSave: Bool
     var duplicateMatches: [DuplicateMatchInfo]
+    var paymentPlatform: PaymentPlatform
+    var statusHint: TransactionStatusHint
+    var categoryMatchSource: CategoryMatchSource
+    var entrySource: CaptureEntrySource
+    var specialScenarioNotice: String?
 
     init(
         id: String = UUID().uuidString,
@@ -252,7 +258,12 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         needsReview: Bool = false,
         uncertainFields: [String] = [],
         selectedForSave: Bool = true,
-        duplicateMatches: [DuplicateMatchInfo] = []
+        duplicateMatches: [DuplicateMatchInfo] = [],
+        paymentPlatform: PaymentPlatform = .unknown,
+        statusHint: TransactionStatusHint = .unknown,
+        categoryMatchSource: CategoryMatchSource = .fallback,
+        entrySource: CaptureEntrySource = .photoLibrary,
+        specialScenarioNotice: String? = nil
     ) {
         self.id = id
         self.amountCents = amountCents
@@ -274,6 +285,11 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         self.uncertainFields = uncertainFields
         self.selectedForSave = selectedForSave
         self.duplicateMatches = duplicateMatches
+        self.paymentPlatform = paymentPlatform
+        self.statusHint = statusHint
+        self.categoryMatchSource = categoryMatchSource
+        self.entrySource = entrySource
+        self.specialScenarioNotice = specialScenarioNotice
     }
 }
 
@@ -290,6 +306,10 @@ struct BillRecognitionResult: Sendable {
     var paymentFailedDetected: Bool
     var maskedFields: [String]
     var fromCache: Bool
+    var textFingerprint: String = ""
+    var paymentPlatform: PaymentPlatform = .unknown
+    var statusHint: TransactionStatusHint = .unknown
+    var entrySource: CaptureEntrySource = .photoLibrary
 
     var hasNeedsReview: Bool {
         !isBill || transactions.isEmpty || transactions.contains(where: { $0.needsReview || $0.amountCents <= 0 })

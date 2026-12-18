@@ -378,6 +378,7 @@ struct ReceiptScanSheet: View {
                     existingTransactions: ledgerStore.transactions,
                     customCategories: preferences.customCategories,
                     paymentMethods: preferences.paymentMethods,
+                    merchantRules: preferences.merchantCategoryRules,
                     forceCloudAi: forceCloud,
                     onStageChanged: { stage in
                         currentStage = stage
@@ -404,6 +405,7 @@ struct ReceiptScanSheet: View {
                     existingTransactions: ledgerStore.transactions,
                     customCategories: preferences.customCategories,
                     paymentMethods: preferences.paymentMethods,
+                    merchantRules: preferences.merchantCategoryRules,
                     onStageChanged: { stage in
                         currentStage = stage
                     }
@@ -441,16 +443,23 @@ struct ReceiptScanSheet: View {
         let toSave = drafts.filter { $0.selectedForSave }
         guard !toSave.isEmpty else { return }
         let hash = result?.imageHash ?? ""
+        let textFingerprint = result?.textFingerprint ?? ""
         var savedCount = 0
         var savedIDs = Set<String>()
         for draft in toSave {
-            let dedupKey = DuplicateBillDetector.buildDedupKey(imageHash: hash, transactionId: draft.transactionId)
+            let dedupKey = DuplicateBillDetector.buildDedupKey(
+                imageHash: hash,
+                textFingerprint: textFingerprint,
+                platform: draft.paymentPlatform,
+                transactionId: draft.transactionId
+            )
             if (try? ledgerStore.saveManualTransaction(
                 type: draft.type,
                 amountCents: draft.amountCents,
                 categoryId: draft.categoryId,
                 paymentMethod: draft.paymentMethod,
-                merchantNote: draft.merchant.isEmpty ? draft.remark : draft.merchant,
+                merchant: draft.merchant,
+                merchantNote: draft.remark,
                 timestamp: draft.transactionDate ?? Date(),
                 source: .ocr,
                 externalDedupKey: dedupKey

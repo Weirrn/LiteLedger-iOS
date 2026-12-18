@@ -16,6 +16,9 @@ struct RecordEntrySheet: View {
     let initialMode: RecordEntryMode
     let copy: TransactionSnapshot?
     let defaultDate: Date
+    var prefillDraft: RecognizedTransactionDraft? = nil
+    var prefillDedupKey: String? = nil
+    var rememberMerchantCategoryOnSave: Bool = false
 
     private enum EntryKind { case expense, income, loan }
 
@@ -187,7 +190,26 @@ struct RecordEntrySheet: View {
                 didPrepare = true
                 timestamp = defaultDate
                 paymentMethod = preferences.paymentMethods.first ?? "零钱"
-                if let copy {
+                if let draft = prefillDraft {
+                    if draft.type == .lend || draft.type == .borrow {
+                        kind = .loan
+                        loanDirection = draft.type == .borrow ? .borrow : .lend
+                        loanCounterparty = draft.counterparty.isEmpty ? draft.merchant : draft.counterparty
+                    } else {
+                        kind = draft.type == .income ? .income : .expense
+                    }
+                    amountText = Formatters.centsToInputString(draft.amountCents)
+                    merchant = draft.merchant
+                    merchantNote = draft.remark
+                    timestamp = draft.transactionDate ?? defaultDate
+                    if draft.paymentMethod.isEmpty || preferences.paymentMethods.contains(draft.paymentMethod) {
+                        paymentMethod = draft.paymentMethod
+                    }
+                    if !draft.merchant.isEmpty {
+                        showDetails = true
+                    }
+                    prepareCategories(preferredID: draft.categoryId)
+                } else if let copy {
                     kind = copy.type == .income ? .income : .expense
                     amountText = Formatters.centsToInputString(copy.amountCents)
                     merchant = copy.merchant
@@ -196,11 +218,14 @@ struct RecordEntrySheet: View {
                     if copy.paymentMethod.isEmpty || preferences.paymentMethods.contains(copy.paymentMethod) {
                         paymentMethod = copy.paymentMethod
                     }
+                    prepareCategories(preferredID: copy.categoryId)
                 } else {
                     kind = initialMode == .loan ? .loan : .expense
+                    prepareCategories(preferredID: nil)
                 }
-                prepareCategories(preferredID: copy?.categoryId)
-                field = .amount
+                if prefillDraft == nil {
+                    field = .amount
+                }
             }
             .sensoryFeedback(.success, trigger: saveSuccessTrigger)
         }
@@ -423,8 +448,10 @@ struct RecordEntrySheet: View {
             } else {
                 let advCents = splittingExpense ? (LedgerAmountInput.cents(advanceAmountText) ?? 0) : 0
                 let savedReceiptPath = receiptImage.flatMap { ReceiptPhotoStore.saveImage($0) }
+                let resolvedType: TransactionType = (prefillDraft?.type == .refund && kind == .expense) ? .refund : txType
+                let recordSource: TransactionSource = prefillDraft != nil ? .ocr : .manual
                 let uid = try ledgerStore.saveManualTransaction(
-                    type: txType,
+                    type: resolvedType,
                     amountCents: cents,
                     advanceCents: advCents,
                     advanceCounterparty: splittingExpense ? advanceCounterparty : "",
@@ -433,11 +460,24 @@ struct RecordEntrySheet: View {
                     merchant: merchant,
                     merchantNote: merchantNote,
                     timestamp: timestamp,
-                    source: .manual,
+                    source: recordSource,
                     receiptLocalPath: savedReceiptPath,
+                    externalDedupKey: prefillDedupKey,
                     tags: selectedTags
                 )
-                let message = "已保存\(txType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))"
+                if rememberMerchantCategoryOnSave,
+                   !merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   (resolvedType == .expense || resolvedType == .income) {
+                    preferences.upsertMerchantCategoryRule(
+                        merchant: merchant,
+                        type: resolvedType,
+                        categoryId: categoryId
+                    )
+                }
+                let catName = CategoryCatalog.byId(categoryId, custom: preferences.customCategories).name
+                let message = prefillDraft != nil
+                    ? "已记录 \(Formatters.formatYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled)) · \(catName)"
+                    : "已保存\(resolvedType.displayLabel) \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))"
                 if !splittingExpense, let saved = ledgerStore.transactions.first(where: { $0.uid == uid }) {
                     ledgerStore.showToast(message, undo: .remove(saved))
                 } else {
