@@ -342,9 +342,16 @@ final class QuickCaptureTests: XCTestCase {
             XCTFail("必须拒绝 URL 传递截图")
         }
 
-        // 5. 超长文本截断保护
+        // 5. 超长文本截断保护（模拟外部快捷指令直接传入超长原始参数）
         let huge = String(repeating: "A", count: CaptureRouter.maxUrlTextLength + 500)
-        let hugeUrl = try XCTUnwrap(CaptureRouter.buildInternalCaptureURL(text: huge))
+        var hugeComps = URLComponents()
+        hugeComps.scheme = "liteledger"
+        hugeComps.host = "capture"
+        hugeComps.queryItems = [
+            URLQueryItem(name: "source", value: "shortcut"),
+            URLQueryItem(name: "text", value: huge)
+        ]
+        let hugeUrl = try XCTUnwrap(hugeComps.url)
         if case .capture(.text(let text, _, _, _, let wasTruncated)) = CaptureRouter.parseCaptureURL(hugeUrl) {
             XCTAssertTrue(wasTruncated)
             XCTAssertEqual(text.count, CaptureRouter.maxUrlTextLength)
