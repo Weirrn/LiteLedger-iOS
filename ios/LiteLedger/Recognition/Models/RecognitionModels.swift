@@ -202,7 +202,7 @@ enum RecognitionStage: String, Sendable {
     case cloudAiVision = "正在调用云端多模态 AI 解析图片…"
 }
 
-struct DuplicateMatchInfo: Identifiable, Sendable {
+struct DuplicateMatchInfo: Identifiable, Equatable, Sendable {
     let existingTransaction: TransactionSnapshot
     let matchReasons: [String]
     let isHighConfidenceDuplicate: Bool
