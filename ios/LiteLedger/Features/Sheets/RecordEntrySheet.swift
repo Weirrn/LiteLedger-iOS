@@ -186,48 +186,52 @@ struct RecordEntrySheet: View {
                 }
             }
             .onAppear {
-                guard !didPrepare else { return }
-                didPrepare = true
-                timestamp = defaultDate
-                paymentMethod = preferences.paymentMethods.first ?? "零钱"
-                if let draft = prefillDraft {
-                    if draft.type == .lend || draft.type == .borrow {
-                        kind = .loan
-                        loanDirection = draft.type == .borrow ? .borrow : .lend
-                        loanCounterparty = draft.counterparty.isEmpty ? draft.merchant : draft.counterparty
-                    } else {
-                        kind = draft.type == .income ? .income : .expense
-                    }
-                    amountText = Formatters.centsToInputString(draft.amountCents)
-                    merchant = draft.merchant
-                    merchantNote = draft.remark
-                    timestamp = draft.transactionDate ?? defaultDate
-                    if draft.paymentMethod.isEmpty || preferences.paymentMethods.contains(draft.paymentMethod) {
-                        paymentMethod = draft.paymentMethod
-                    }
-                    if !draft.merchant.isEmpty {
-                        showDetails = true
-                    }
-                    prepareCategories(preferredID: draft.categoryId)
-                } else if let copy {
-                    kind = copy.type == .income ? .income : .expense
-                    amountText = Formatters.centsToInputString(copy.amountCents)
-                    merchant = copy.merchant
-                    merchantNote = copy.merchantNote
-                    selectedTags = copy.tags
-                    if copy.paymentMethod.isEmpty || preferences.paymentMethods.contains(copy.paymentMethod) {
-                        paymentMethod = copy.paymentMethod
-                    }
-                    prepareCategories(preferredID: copy.categoryId)
-                } else {
-                    kind = initialMode == .loan ? .loan : .expense
-                    prepareCategories(preferredID: nil)
-                }
-                if prefillDraft == nil {
-                    field = .amount
-                }
+                prepareInitialState()
             }
             .sensoryFeedback(.success, trigger: saveSuccessTrigger)
+        }
+    }
+
+    private func prepareInitialState() {
+        guard !didPrepare else { return }
+        didPrepare = true
+        timestamp = defaultDate
+        paymentMethod = preferences.paymentMethods.first ?? "零钱"
+        if let draft = prefillDraft {
+            if draft.type == .lend || draft.type == .borrow {
+                kind = .loan
+                loanDirection = draft.type == .borrow ? .borrow : .lend
+                loanCounterparty = draft.counterparty.isEmpty ? draft.merchant : draft.counterparty
+            } else {
+                kind = draft.type == .income ? .income : .expense
+            }
+            amountText = Formatters.centsToInputString(draft.amountCents)
+            merchant = draft.merchant
+            merchantNote = draft.remark
+            timestamp = draft.transactionDate ?? defaultDate
+            if draft.paymentMethod.isEmpty || preferences.paymentMethods.contains(draft.paymentMethod) {
+                paymentMethod = draft.paymentMethod
+            }
+            if !draft.merchant.isEmpty {
+                showDetails = true
+            }
+            prepareCategories(preferredID: draft.categoryId)
+        } else if let copy {
+            kind = copy.type == .income ? .income : .expense
+            amountText = Formatters.centsToInputString(copy.amountCents)
+            merchant = copy.merchant
+            merchantNote = copy.merchantNote
+            selectedTags = copy.tags
+            if copy.paymentMethod.isEmpty || preferences.paymentMethods.contains(copy.paymentMethod) {
+                paymentMethod = copy.paymentMethod
+            }
+            prepareCategories(preferredID: copy.categoryId)
+        } else {
+            kind = initialMode == .loan ? .loan : .expense
+            prepareCategories(preferredID: nil)
+        }
+        if prefillDraft == nil {
+            field = .amount
         }
     }
 
