@@ -20,7 +20,8 @@ final class LedgerUndoTests: XCTestCase {
         try withStore { store in
             let uid = try store.saveManualTransaction(
                 type: .expense, amountCents: 1234, categoryId: "food_takeout",
-                paymentMethod: "测试支付", merchant: "测试商户", merchantNote: "样本",
+                paymentMethod: "测试支付", fundingSource: "招商银行储蓄卡",
+                transactionContent: "生椰拿铁", merchant: "测试商户", merchantNote: "样本",
                 timestamp: Date(), tags: ["标签甲", "标签乙"]
             )
             let original = try XCTUnwrap(store.transactions.first)
@@ -29,6 +30,43 @@ final class LedgerUndoTests: XCTestCase {
             store.undoToast(id: id)
             store.undoToast(id: id)
             XCTAssertEqual(store.transactions, [original])
+        }
+    }
+
+    @MainActor
+    func testMerchantRankingAndBackupRoundTrip() async throws {
+        try withStore { store in
+            let now = Date()
+            store.preferences.merchantAliases["luckin coffee"] = "瑞幸咖啡"
+            for merchant in ["Luckin Coffee", "瑞幸咖啡"] {
+                try store.saveManualTransaction(
+                    type: .expense, amountCents: 1590, categoryId: "food_takeout",
+                    paymentMethod: "支付宝", fundingSource: "招商银行储蓄卡",
+                    transactionContent: "生椰拿铁", merchant: merchant, merchantNote: "使用了优惠券",
+                    timestamp: now, tags: ["下午茶", "非刚需"]
+                )
+            }
+            let report = LedgerCalculator.computeAnalytics(
+                transactions: store.transactions, period: .month, type: .expense, periodOffset: 0, now: now
+            )
+            XCTAssertEqual(report.topMerchants.count, 1)
+            XCTAssertEqual(report.topMerchants.first?.merchantName, "瑞幸咖啡")
+            XCTAssertEqual(report.topMerchants.first?.totalCents, 3180)
+            let json = try BackupManager.buildBackupJson(
+                transactions: store.transactions, loans: [], budgets: [], recurringRules: [],
+                customCategories: [], paymentMethods: ["支付宝"], quickTemplates: [],
+                fundingSources: ["招商银行储蓄卡"], merchantAliases: store.preferences.merchantAliases
+            )
+            try withStore { restored in
+                _ = try BackupManager.importIdempotently(jsonText: json, into: restored)
+                let tx = try XCTUnwrap(restored.transactions.first { $0.merchant == "Luckin Coffee" })
+                XCTAssertEqual(tx.merchantName, "瑞幸咖啡")
+                XCTAssertEqual(tx.paymentMethod, "支付宝")
+                XCTAssertEqual(tx.fundingSource, "招商银行储蓄卡")
+                XCTAssertEqual(tx.transactionContent, "生椰拿铁")
+                XCTAssertEqual(tx.merchantNote, "使用了优惠券")
+                XCTAssertEqual(tx.tags, ["下午茶", "非刚需"])
+            }
         }
     }
 

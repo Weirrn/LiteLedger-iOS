@@ -251,16 +251,6 @@ enum ExternalBillParser {
                 txType = .expense
             }
 
-            let cleanedTitle = buildWechatTitle(counterparty: counterparty, product: product, txType: txTypeRaw)
-            let note = buildWechatNote(
-                cleanedTitle: cleanedTitle,
-                product: product,
-                userRemark: userRemark,
-                status: status,
-                isRefund: isRefund
-            )
-
-            let rawMerchant = counterparty.isEmpty ? cleanedTitle : counterparty
             let fingerprint = makeFingerprint(
                 prefix: "wx",
                 timestamp: date,
@@ -288,9 +278,10 @@ enum ExternalBillParser {
                     type: txType,
                     amountCents: amountCents,
                     rawCategory: txTypeRaw,
-                    rawMerchant: rawMerchant,
-                    cleanedTitle: cleanedTitle,
-                    note: note,
+                    rawMerchant: counterparty,
+                    transactionContent: product,
+                    tags: [],
+                    note: userRemark,
                     rawPaymentMethod: payMethod,
                     transactionId: txId.count >= 6 ? txId : nil,
                     isNeutral: isNeutral,
@@ -346,8 +337,8 @@ enum ExternalBillParser {
                 txType = .expense
             }
 
-            let cleanedTitle = cleanAlipayRemarkTitle(rawRemark, fallback: rawCategory.isEmpty ? "支付宝消费" : rawCategory)
-            let note = tag.isEmpty ? "" : tag
+            // 记账本缺少交易对方列，仅从明确的付款前缀提取商家。
+            let cleanedTitle = cleanAlipayRemarkTitle(rawRemark, fallback: "")
             let fingerprint = makeFingerprint(
                 prefix: "ali_cb",
                 timestamp: date,
@@ -373,8 +364,11 @@ enum ExternalBillParser {
                     amountCents: amountCents,
                     rawCategory: rawCategory,
                     rawMerchant: cleanedTitle,
-                    cleanedTitle: cleanedTitle,
-                    note: note,
+                    transactionContent: "",
+                    tags: tag.components(separatedBy: CharacterSet(charactersIn: ",，、;；")).map {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }.filter { !$0.isEmpty }.uniquedNames,
+                    note: rawRemark,
                     rawPaymentMethod: account,
                     transactionId: nil,
                     isNeutral: isNeutral,
@@ -436,14 +430,6 @@ enum ExternalBillParser {
                 txType = .expense
             }
 
-            let cleanedTitle: String
-            if !counterparty.isEmpty {
-                cleanedTitle = cleanAlipayRemarkTitle(counterparty, fallback: product)
-            } else {
-                cleanedTitle = cleanAlipayRemarkTitle(product, fallback: rawCategory.isEmpty ? "支付宝交易" : rawCategory)
-            }
-
-            let note = userRemark.isEmpty ? (product == cleanedTitle ? "" : cleanAlipayRemarkTitle(product, fallback: "")) : userRemark
             let fingerprint = makeFingerprint(
                 prefix: "ali_tr",
                 timestamp: date,
@@ -470,9 +456,10 @@ enum ExternalBillParser {
                     type: txType,
                     amountCents: amountCents,
                     rawCategory: rawCategory,
-                    rawMerchant: counterparty.isEmpty ? cleanedTitle : counterparty,
-                    cleanedTitle: cleanedTitle,
-                    note: note,
+                    rawMerchant: counterparty,
+                    transactionContent: product,
+                    tags: [],
+                    note: userRemark,
                     rawPaymentMethod: payMethod,
                     transactionId: txId.count >= 6 ? txId : nil,
                     isNeutral: isNeutral,
@@ -526,9 +513,8 @@ enum ExternalBillParser {
             "向商家付款-",
             "美团-美团订单-"
         ]
-        for prefix in prefixes where s.hasPrefix(prefix) {
-            s = String(s.dropFirst(prefix.count))
-        }
+        guard let prefix = prefixes.first(where: { s.hasPrefix($0) }) else { return fallback }
+        s = String(s.dropFirst(prefix.count))
 
         // 去掉末尾时间戳（如 -2026-12-14 08:24:42）
         s = s.replacingOccurrences(
@@ -545,51 +531,6 @@ enum ExternalBillParser {
 
         let cleaned = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? fallback : cleaned
-    }
-
-    private static func buildWechatTitle(counterparty: String, product: String, txType: String) -> String {
-        if !counterparty.isEmpty {
-            if product.contains("好友代付") {
-                return "\(counterparty) · 好友代付"
-            }
-            if product.contains("堂食-") {
-                let cleaned = product.replacingOccurrences(of: "堂食-", with: "")
-                return cleaned.isEmpty ? counterparty : cleaned
-            }
-            return counterparty
-        }
-        if !product.isEmpty && !product.hasPrefix("收款方备注:") {
-            return stripOrderNo(product)
-        }
-        return txType.isEmpty ? "微信支付" : txType
-    }
-
-    private static func buildWechatNote(
-        cleanedTitle: String,
-        product: String,
-        userRemark: String,
-        status: String,
-        isRefund: Bool
-    ) -> String {
-        if !userRemark.isEmpty { return userRemark }
-        if isRefund && !status.isEmpty { return status }
-        if product.isEmpty || product.hasPrefix("收款方备注:") || product.contains("好友代付订单") {
-            return ""
-        }
-        let stripped = stripOrderNo(product)
-        if stripped.isEmpty || stripped == cleanedTitle || cleanedTitle.contains(stripped) {
-            return ""
-        }
-        return stripped
-    }
-
-    private static func stripOrderNo(_ raw: String) -> String {
-        raw.replacingOccurrences(
-            of: #"[，,\s]*(商户单号|订单号|单号)[:：]?\s*[A-Za-z0-9\-]+"#,
-            with: "",
-            options: .regularExpression
-        )
-        .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func appendRawField(_ list: inout [BillRawField], _ key: String, _ value: String?) {

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct TransactionDetailSheet: View {
-    private enum Field: Hashable { case amount, merchant, note, refund, refundNote }
+    private enum Field: Hashable { case amount, merchant, content, note, refund, refundNote }
     @FocusState private var field: Field?
 
     @Environment(\.dismiss) private var dismiss
@@ -22,6 +22,8 @@ struct TransactionDetailSheet: View {
     @State private var amountText: String = ""
     @State private var categoryId: String = ""
     @State private var paymentMethod: String = ""
+    @State private var fundingSource = ""
+    @State private var transactionContent = ""
     @State private var merchant: String = ""
     @State private var merchantNote: String = ""
     @State private var timestamp: Date = Date()
@@ -97,7 +99,7 @@ struct TransactionDetailSheet: View {
                     detailSections
                 }
             }
-            .ledgerKeyboard($field, order: isEditing ? [.amount, .merchant, .note] : [.refund, .refundNote])
+            .ledgerKeyboard($field, order: isEditing ? [.amount, .merchant, .content, .note] : [.refund, .refundNote])
             .navigationTitle(isEditing ? "编辑账单" : "账单详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -209,12 +211,13 @@ struct TransactionDetailSheet: View {
                 }
             }
 
+            FundingSourceField(selection: $fundingSource, sources: preferences.fundingSources)
             DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
         }
 
-        Section("支付对象与备注") {
+        Section("交易信息") {
             VStack(alignment: .leading, spacing: 6) {
-                Text("支付对象（可选）")
+                Text("商家（可选）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("商户或收付款方", text: $merchant, axis: .vertical)
@@ -223,6 +226,12 @@ struct TransactionDetailSheet: View {
             }
             .padding(.vertical, 2)
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("交易内容").font(.caption).foregroundStyle(.secondary)
+                TextField("商品或服务", text: $transactionContent, axis: .vertical)
+                    .focused($field, equals: .content)
+                    .lineLimit(1...4)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("备注（可选）")
                     .font(.caption)
@@ -375,10 +384,19 @@ struct TransactionDetailSheet: View {
                 )
             }
 
+            if !transaction.fundingSource.isEmpty {
+                detailInfoRow(icon: "wallet.bifold", title: "资金来源", value: transaction.fundingSource)
+            }
+            if transaction.merchantName != transaction.merchant {
+                detailInfoRow(icon: "storefront", title: "统一商家", value: transaction.merchantName)
+            }
+            if !transaction.transactionContent.isEmpty {
+                detailInfoRow(icon: "text.alignleft", title: "交易内容", value: transaction.transactionContent, selectable: true)
+            }
             if !transaction.merchant.isEmpty {
                 detailInfoRow(
                     icon: "storefront",
-                    title: "支付对象",
+                    title: "商家",
                     value: transaction.merchant,
                     selectable: true
                 )
@@ -634,6 +652,8 @@ struct TransactionDetailSheet: View {
         amountText = Formatters.centsToInputString(transaction.amountCents)
         categoryId = transaction.categoryId
         paymentMethod = transaction.paymentMethod
+        fundingSource = transaction.fundingSource
+        transactionContent = transaction.transactionContent
         merchant = transaction.merchant
         merchantNote = transaction.merchantNote
         timestamp = transaction.timestamp
@@ -666,6 +686,8 @@ struct TransactionDetailSheet: View {
                 categoryId: categoryId,
                 timestamp: timestamp,
                 paymentMethod: paymentMethod,
+                fundingSource: fundingSource,
+                transactionContent: transactionContent,
                 merchant: merchant,
                 merchantNote: merchantNote,
                 tags: selectedTags,

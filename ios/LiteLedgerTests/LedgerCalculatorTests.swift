@@ -149,13 +149,23 @@ final class LedgerCalculatorTests: XCTestCase {
         XCTAssertEqual(preview.schemaVersion, 4)
         XCTAssertEqual(preview.transactionCount, 1)
         XCTAssertEqual(preview.legacyFoodCount, 2)
-        XCTAssertEqual(preview.legacyWalletCount, 1)
+        XCTAssertEqual(preview.legacyWalletCount, 0)
         XCTAssertTrue(preview.hasLegacyMappings)
 
         XCTAssertEqual(BackupManager.migrateLegacyCategoryId("food").mappedValue, "food_takeout")
-        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("微信支付").mappedValue, "零钱")
-        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("支付宝").mappedValue, "余额宝")
-        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("银行卡").mappedValue, "储蓄卡")
+        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("微信支付").mappedValue, "微信支付")
+        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("支付宝").mappedValue, "支付宝")
+        XCTAssertEqual(BackupManager.migrateLegacyPaymentMethod("银行卡").mappedValue, "银行卡")
+    }
+
+    func testLegacySourceSplitPreservesUnknownChannel() {
+        let bank = PaymentMethodDefaults.split("招商银行储蓄卡", source: nil)
+        XCTAssertEqual(bank.method, "")
+        XCTAssertEqual(bank.source, "招商银行储蓄卡")
+        let wallet = PaymentMethodDefaults.split("余额宝", source: nil)
+        XCTAssertEqual(wallet.method, "支付宝")
+        XCTAssertEqual(wallet.source, "余额宝")
+        XCTAssertEqual(PaymentMethodDefaults.split("支付宝", source: nil).source, "")
     }
 
     private func monthlyStats(_ txs: [TransactionSnapshot], now: Date, offset: Int = 0,

@@ -919,7 +919,7 @@ private struct LoanRepaymentSheet: View {
                 Section("详情") {
                     Picker("支付方式", selection: $paymentMethod) {
                         Text("未选择").tag("")
-                        ForEach(paymentMethods, id: \.self) { m in
+                        ForEach((paymentMethods + [paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { m in
                             Text(m).tag(m)
                         }
                     }

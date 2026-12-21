@@ -503,8 +503,8 @@ enum LedgerCalculator {
             topCategoryName = "--"
         }
 
-        let merchantGroups = Dictionary(grouping: primaryTxs.filter { !$0.merchantNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            $0.merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let merchantGroups = Dictionary(grouping: primaryTxs.filter { !$0.merchantName.isEmpty }) {
+            $0.merchantName
         }
         let topMerchants = merchantGroups.map { (merchant, list) in
             MerchantRankItem(

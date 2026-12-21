@@ -6,7 +6,7 @@ enum RecordEntryMode: Int {
 }
 
 struct RecordEntrySheet: View {
-    private enum Field: Hashable { case amount, merchant, note, advance, advancePerson, loanPerson }
+    private enum Field: Hashable { case amount, merchant, content, note, advance, advancePerson, loanPerson }
     @FocusState private var field: Field?
 
     @Environment(\.dismiss) private var dismiss
@@ -31,7 +31,9 @@ struct RecordEntrySheet: View {
     private var txType: TransactionType { kind == .income ? .income : .expense }
     @State private var amountText: String = ""
     @State private var categoryId: String = "food_takeout"
-    @State private var paymentMethod: String = "零钱"
+    @State private var paymentMethod = ""
+    @State private var fundingSource = ""
+    @State private var transactionContent = ""
     @State private var merchant: String = ""
     @State private var merchantNote: String = ""
     @State private var selectedTags: [String] = []
@@ -103,13 +105,38 @@ struct RecordEntrySheet: View {
                     if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
                         InputWarning("请输入大于零的金额，最多两位小数")
                     }
-                    TextField("添加备注", text: $merchantNote, axis: .vertical)
-                        .focused($field, equals: .note)
-                        .lineLimit(1...3)
                     if kind != .loan {
+                        HStack(spacing: 10) {
+                            Image(systemName: "storefront").foregroundStyle(.secondary).frame(width: 22)
+                            TextField(kind == .income ? "付款方" : "商家", text: $merchant)
+                                .focused($field, equals: .merchant)
+                                .font(.body.weight(.medium))
+                            Menu {
+                                ForEach(ledgerStore.transactions.prefix(100).map(\.merchantName).filter { !$0.isEmpty }.uniquedNames.prefix(20), id: \.self) { name in
+                                    Button(name) { merchant = name }
+                                }
+                            } label: {
+                                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("最近商家")
+                        }
+                        HStack(spacing: 10) {
+                            Image(systemName: "text.alignleft").foregroundStyle(.secondary).frame(width: 22)
+                            TextField("交易内容", text: $transactionContent, axis: .vertical)
+                                .focused($field, equals: .content)
+                                .lineLimit(1...3)
+                        }
                         categoryGrid
                     }
                     shortcuts
+                    FundingSourceField(selection: $fundingSource, sources: suggestedSources)
+                        .font(.subheadline)
+                    HStack(spacing: 10) {
+                        Image(systemName: "note.text").foregroundStyle(.secondary).frame(width: 22)
+                        TextField("添加备注", text: $merchantNote, axis: .vertical)
+                            .focused($field, equals: .note)
+                            .lineLimit(1...3)
+                    }
                 }
 
                 if kind == .loan {
@@ -196,7 +223,7 @@ struct RecordEntrySheet: View {
         guard !didPrepare else { return }
         didPrepare = true
         timestamp = defaultDate
-        paymentMethod = preferences.paymentMethods.first ?? "零钱"
+        paymentMethod = preferences.paymentMethods.first ?? ""
         if let draft = prefillDraft {
             if draft.type == .lend || draft.type == .borrow {
                 kind = .loan
@@ -207,14 +234,13 @@ struct RecordEntrySheet: View {
             }
             amountText = Formatters.centsToInputString(draft.amountCents)
             merchant = draft.merchant
+            selectedTags = draft.tags
+            showTags = !draft.tags.isEmpty
             merchantNote = draft.remark
             timestamp = draft.transactionDate ?? defaultDate
-            if draft.paymentMethod.isEmpty || preferences.paymentMethods.contains(draft.paymentMethod) {
-                paymentMethod = draft.paymentMethod
-            }
-            if !draft.merchant.isEmpty {
-                showDetails = true
-            }
+            paymentMethod = draft.paymentMethod
+            fundingSource = draft.fundingSource
+            transactionContent = draft.transactionContent
             prepareCategories(preferredID: draft.categoryId)
         } else if let copy {
             kind = copy.type == .income ? .income : .expense
@@ -222,9 +248,10 @@ struct RecordEntrySheet: View {
             merchant = copy.merchant
             merchantNote = copy.merchantNote
             selectedTags = copy.tags
-            if copy.paymentMethod.isEmpty || preferences.paymentMethods.contains(copy.paymentMethod) {
-                paymentMethod = copy.paymentMethod
-            }
+            showTags = !copy.tags.isEmpty
+            paymentMethod = copy.paymentMethod
+            fundingSource = copy.fundingSource
+            transactionContent = copy.transactionContent
             prepareCategories(preferredID: copy.categoryId)
         } else {
             kind = initialMode == .loan ? .loan : .expense
@@ -300,6 +327,14 @@ struct RecordEntrySheet: View {
         }
     }
 
+    private var suggestedSources: [String] {
+        let recent = ledgerStore.transactions.lazy
+            .filter { $0.paymentMethod == paymentMethod && !$0.fundingSource.isEmpty }
+            .prefix(12)
+            .map(\.fundingSource)
+        return (Array(recent) + preferences.fundingSources).uniquedNames
+    }
+
     private var shortcuts: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -308,7 +343,7 @@ struct RecordEntrySheet: View {
             Menu {
                 Picker("支付方式", selection: $paymentMethod) {
                     Text("不填").tag("")
-                    ForEach(preferences.paymentMethods, id: \.self) { method in
+                    ForEach((preferences.paymentMethods + [paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { method in
                         Text(method).tag(method)
                     }
                 }
@@ -354,19 +389,15 @@ struct RecordEntrySheet: View {
 
     private var detailSummary: String {
         var parts: [String] = []
-        if !merchant.isEmpty { parts.append(merchant) }
         if splittingExpense { parts.insert("含垫付", at: 0) }
         if receiptImage != nil { parts.append("已附票据") }
-        if parts.isEmpty { return txType == .expense ? "支付对象、垫付、票据" : "收款对象、票据" }
+        if parts.isEmpty { return txType == .expense ? "垫付、票据" : "票据" }
         return parts.joined(separator: " · ")
     }
 
     private var extraDetails: some View {
         Section {
             DisclosureGroup(isExpanded: $showDetails) {
-                TextField("商户或收付款方", text: $merchant, axis: .vertical)
-                    .focused($field, equals: .merchant)
-                    .lineLimit(1...3)
                 if txType == .expense {
                     Toggle("替他人垫付", isOn: $enableAdvance)
                     if enableAdvance {
@@ -403,7 +434,7 @@ struct RecordEntrySheet: View {
     }
 
     private var hasDraft: Bool {
-        [amountText, merchant, merchantNote, advanceAmountText, advanceCounterparty, loanCounterparty]
+        [amountText, merchant, transactionContent, fundingSource, merchantNote, advanceAmountText, advanceCounterparty, loanCounterparty]
             .contains { !$0.isEmpty } || !selectedTags.isEmpty || receiptImage != nil
     }
 
@@ -413,9 +444,9 @@ struct RecordEntrySheet: View {
 
     private var inputOrder: [Field] {
         if kind == .loan { return [.amount, .note, .loanPerson] }
-        guard showDetails else { return [.amount, .note] }
-        if splittingExpense { return [.amount, .note, .merchant, .advance, .advancePerson] }
-        return [.amount, .note, .merchant]
+        var order: [Field] = [.amount, .merchant, .content, .note]
+        if showDetails && splittingExpense { order += [.advance, .advancePerson] }
+        return order
     }
 
     private var advanceWarning: String? {
@@ -446,7 +477,9 @@ struct RecordEntrySheet: View {
                     createdAt: timestamp,
                     dueAt: hasDueDate ? loanDueDate : nil,
                     note: merchantNote,
-                    paymentMethod: paymentMethod
+                    paymentMethod: paymentMethod,
+                    fundingSource: fundingSource,
+                    transactionContent: transactionContent
                 )
                 ledgerStore.showToast("已记录\(loanDirection.displayLabel)")
             } else {
@@ -461,6 +494,8 @@ struct RecordEntrySheet: View {
                     advanceCounterparty: splittingExpense ? advanceCounterparty : "",
                     categoryId: categoryId,
                     paymentMethod: paymentMethod,
+                    fundingSource: fundingSource,
+                    transactionContent: transactionContent,
                     merchant: merchant,
                     merchantNote: merchantNote,
                     timestamp: timestamp,

@@ -67,7 +67,7 @@ enum BackupManager {
         case "food":
             return LegacyMappingOutcome(
                 mappedValue: "food_takeout",
-                reason: "原「餐饮」已默认归为「外购」，如为自己做饭可改为「自做」"
+                reason: "已关联当前「餐饮」分类"
             )
         case "":
             return LegacyMappingOutcome(mappedValue: "other", reason: nil)
@@ -78,25 +78,18 @@ enum BackupManager {
 
     static func migrateLegacyPaymentMethod(_ raw: String) -> LegacyMappingOutcome {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch cleaned {
-        case "微信支付":
-            return LegacyMappingOutcome(mappedValue: "零钱", reason: "原「微信支付」已映射为「零钱」")
-        case "支付宝":
-            return LegacyMappingOutcome(mappedValue: "余额宝", reason: "原「支付宝」已映射为「余额宝」")
-        case "银行卡":
-            return LegacyMappingOutcome(mappedValue: "储蓄卡", reason: "原「银行卡」已默认归为「储蓄卡」，若是信用卡请手动修改")
-        default:
-            return LegacyMappingOutcome(mappedValue: cleaned, reason: nil)
-        }
+        return LegacyMappingOutcome(mappedValue: cleaned, reason: nil)
     }
 
-    // MARK: - Codable Payload (严格匹配 Android BackupManager.kt JSON 结构)
+    // MARK: - Codable Payload (Android v4 基础字段与 iOS 可选扩展)
 
     private struct BackupPayload: Codable {
         let app: String
         let schemaVersion: Int
         let exportedAt: Int64
         let customCategories: [CustomCategoryDef]?
+        let fundingSources: [String]?
+        let merchantAliases: [String: String]?
         let customPaymentMethods: [String]?
         let customTemplates: [QuickTemplateDef]?
         let loans: [LoanDTO]?
@@ -126,6 +119,8 @@ enum BackupManager {
         let amountCents: Int64?
         let categoryId: String?
         let paymentMethod: String?
+        let fundingSource: String?
+        let transactionContent: String?
         let merchant: String?
         let merchantNote: String?
         let counterparty: String?
@@ -162,6 +157,8 @@ enum BackupManager {
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
         quickTemplates: [QuickTemplateDef],
+        fundingSources: [String] = [],
+        merchantAliases: [String: String] = [:],
         now: Date = Date()
     ) throws -> String {
         let payload = BackupPayload(
@@ -169,6 +166,8 @@ enum BackupManager {
             schemaVersion: schemaVersion,
             exportedAt: toMillis(now),
             customCategories: customCategories,
+            fundingSources: fundingSources,
+            merchantAliases: merchantAliases,
             customPaymentMethods: paymentMethods,
             customTemplates: quickTemplates,
             loans: loans.map {
@@ -194,6 +193,8 @@ enum BackupManager {
                     amountCents: $0.amountCents,
                     categoryId: $0.categoryId,
                     paymentMethod: $0.paymentMethod,
+                    fundingSource: $0.fundingSource,
+                    transactionContent: $0.transactionContent,
                     merchant: $0.merchant.isEmpty ? nil : $0.merchant,
                     merchantNote: $0.merchantNote,
                     counterparty: $0.counterparty,
@@ -239,33 +240,16 @@ enum BackupManager {
         var legacyFood = 0
         var legacyBank = 0
         var legacyWallet = 0
-
         for tx in payload.transactions ?? [] {
             if tx.categoryId == "food" { legacyFood += 1 }
-            switch tx.paymentMethod?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            case "银行卡": legacyBank += 1
-            case "微信支付", "支付宝": legacyWallet += 1
-            default: break
-            }
+            guard tx.fundingSource == nil else { continue }
+            let payment = PaymentMethodDefaults.split(tx.paymentMethod ?? "", source: nil)
+            guard !payment.source.isEmpty else { continue }
+            if payment.method.isEmpty { legacyBank += 1 }
+            else if payment.method != "现金" { legacyWallet += 1 }
         }
-        for b in payload.budgets ?? [] where b.categoryId == "food" {
-            legacyFood += 1
-        }
-        for r in payload.recurringRules ?? [] {
-            if r.categoryId == "food" { legacyFood += 1 }
-            switch r.paymentMethod?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            case "银行卡": legacyBank += 1
-            case "微信支付", "支付宝": legacyWallet += 1
-            default: break
-            }
-        }
-        for l in payload.loans ?? [] {
-            switch l.paymentMethod?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            case "银行卡": legacyBank += 1
-            case "微信支付", "支付宝": legacyWallet += 1
-            default: break
-            }
-        }
+        for budget in payload.budgets ?? [] where budget.categoryId == "food" { legacyFood += 1 }
+        for rule in payload.recurringRules ?? [] where rule.categoryId == "food" { legacyFood += 1 }
 
         return BackupPreview(
             schemaVersion: payload.schemaVersion,
@@ -290,7 +274,13 @@ enum BackupManager {
         let importedTemplates = payload.customTemplates ?? []
 
         store.preferences.mergeCustomCategories(importedCats)
-        store.preferences.mergePaymentMethods(importedPayMethods)
+        let payments = importedPayMethods.map {
+            PaymentMethodDefaults.split($0, source: payload.fundingSources == nil ? nil : "")
+        }
+        store.preferences.mergePaymentMethods(payments.map(\.method).filter { !$0.isEmpty })
+        let sources = payload.fundingSources ?? payments.map(\.source)
+        store.preferences.fundingSources = (store.preferences.fundingSources + sources).filter { !$0.isEmpty }.uniquedNames
+        store.preferences.merchantAliases.merge(payload.merchantAliases ?? [:]) { local, _ in local }
         store.preferences.mergeQuickTemplates(importedTemplates)
 
         var addedLoans = 0
@@ -359,6 +349,8 @@ enum BackupManager {
                 amountCents: amount,
                 categoryId: cat.mappedValue,
                 paymentMethod: pay.mappedValue,
+                fundingSource: dto.fundingSource,
+                transactionContent: dto.transactionContent ?? "",
                 merchant: dto.merchant ?? "",
                 merchantNote: note,
                 counterparty: dto.counterparty ?? "",

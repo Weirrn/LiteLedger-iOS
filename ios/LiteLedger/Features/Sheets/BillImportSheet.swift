@@ -182,6 +182,7 @@ struct BillImportSheet: View {
                 draft: draft,
                 customCategories: preferences.customCategories,
                 paymentMethods: preferences.paymentMethods,
+                fundingSources: preferences.fundingSources,
                 privacyBlur: preferences.privacyBlurEnabled
             ) { updated in
                 applyEditedDraft(updated)
@@ -649,7 +650,7 @@ struct BillImportSheet: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(item.title)
+                            Text(item.title.isEmpty ? (item.note.isEmpty ? category.name : item.note) : item.title)
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(item.isSelected ? .primary : .secondary)
                                 .lineLimit(1)
@@ -665,15 +666,19 @@ struct BillImportSheet: View {
                             }
                         }
 
+                        if !item.transactionContent.isEmpty {
+                            Text(item.transactionContent).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         HStack(spacing: 5) {
                             Text(category.name)
                             Text("·")
-                            Text(item.paymentMethod)
+                            Text(item.paymentMethod).foregroundStyle(item.platform.badgeColor)
+                            if !item.fundingSource.isEmpty {
+                                Text("·")
+                                Text(item.fundingSource)
+                            }
                             Text("·")
                             Text(Formatters.formatTime(date: item.timestamp))
-                            Text("·")
-                            Text(item.platform.shortName)
-                                .foregroundStyle(item.platform.badgeColor)
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1062,6 +1067,7 @@ private struct ImportedDraftEditorSheet: View {
     @State private var draft: ImportedBillDraft
     let customCategories: [CustomCategoryDef]
     let paymentMethods: [String]
+    let fundingSources: [String]
     let privacyBlur: Bool
     let onSave: (ImportedBillDraft) -> Void
 
@@ -1069,12 +1075,14 @@ private struct ImportedDraftEditorSheet: View {
         draft: ImportedBillDraft,
         customCategories: [CustomCategoryDef],
         paymentMethods: [String],
+        fundingSources: [String],
         privacyBlur: Bool,
         onSave: @escaping (ImportedBillDraft) -> Void
     ) {
         self._draft = State(initialValue: draft)
         self.customCategories = customCategories
         self.paymentMethods = paymentMethods
+        self.fundingSources = fundingSources
         self.privacyBlur = privacyBlur
         self.onSave = onSave
     }
@@ -1122,11 +1130,12 @@ private struct ImportedDraftEditorSheet: View {
                             Text(m).tag(m)
                         }
                     }
+                    FundingSourceField(selection: $draft.fundingSource, sources: fundingSources)
                 }
 
-                Section("支付对象与备注") {
+                Section("交易信息") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("支付对象（可选）")
+                        Text("商家（可选）")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         TextField("商户或收付款方", text: $draft.title, axis: .vertical)
@@ -1134,6 +1143,11 @@ private struct ImportedDraftEditorSheet: View {
                     }
                     .padding(.vertical, 2)
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("交易内容").font(.caption).foregroundStyle(.secondary)
+                        TextField("商品或服务", text: $draft.transactionContent, axis: .vertical)
+                            .lineLimit(1...4)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("备注（可选）")
                             .font(.caption)

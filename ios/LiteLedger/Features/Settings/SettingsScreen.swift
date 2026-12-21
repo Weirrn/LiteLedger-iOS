@@ -139,11 +139,22 @@ struct SettingsScreen: View {
                     SettingsActionRow(
                         icon: "creditcard.fill",
                         iconColor: .blue,
-                        title: "支付方式",
-                        trailingText: "\(preferences.paymentMethods.count)"
+                        title: "支付方式与资金来源"
                     )
                 }
                 .buttonStyle(.plain)
+
+                NavigationLink {
+                    MerchantAliasesView(store: ledgerStore, preferences: preferences)
+                } label: {
+                    SettingsActionRow(
+                        icon: "storefront.fill",
+                        iconColor: .orange,
+                        title: "商家别名",
+                        trailingText: "\(preferences.merchantAliases.count)",
+                        showChevron: false
+                    )
+                }
 
                 Button(action: onOpenTagManagement) {
                     SettingsActionRow(
@@ -431,7 +442,9 @@ struct SettingsScreen: View {
                 recurringRules: ledgerStore.recurringRules,
                 customCategories: preferences.customCategories,
                 paymentMethods: preferences.paymentMethods,
-                quickTemplates: preferences.quickTemplates
+                quickTemplates: preferences.quickTemplates,
+                fundingSources: preferences.fundingSources,
+                merchantAliases: preferences.merchantAliases
             )
             exportDocument = LedgerExportDocument(data: Data(json.utf8))
             exportContentType = .json

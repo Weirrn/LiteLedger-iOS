@@ -222,13 +222,16 @@ struct ReceiptScanSheet: View {
 
                                 Picker("支付方式", selection: $draft.paymentMethod) {
                                     Text("不填").tag("")
-                                    ForEach(preferences.paymentMethods, id: \.self) { m in
+                                    ForEach((preferences.paymentMethods + [draft.paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { m in
                                         Text(m).tag(m)
                                     }
                                 }
 
-                                TextField("商户 / 备注", text: $draft.merchant)
+                                FundingSourceField(selection: $draft.fundingSource, sources: preferences.fundingSources)
+                                TextField("商家", text: $draft.merchant)
                                     .focused($field, equals: .merchant(draft.id))
+                                TextField("交易内容", text: $draft.transactionContent)
+                                TextField("备注", text: $draft.remark)
 
                                 DatePicker(
                                     "交易时间",
@@ -458,6 +461,8 @@ struct ReceiptScanSheet: View {
                 amountCents: draft.amountCents,
                 categoryId: draft.categoryId,
                 paymentMethod: draft.paymentMethod,
+                fundingSource: draft.fundingSource,
+                transactionContent: draft.transactionContent,
                 merchant: draft.merchant,
                 merchantNote: draft.remark,
                 timestamp: draft.transactionDate ?? Date(),

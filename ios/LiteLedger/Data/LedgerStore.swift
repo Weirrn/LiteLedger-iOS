@@ -74,7 +74,11 @@ final class LedgerStore {
             let loanDesc = FetchDescriptor<LoanRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
             let recDesc = FetchDescriptor<RecurringRuleRecord>(sortBy: [SortDescriptor(\.dayOfMonth, order: .forward)])
 
-            transactions = try modelContext.fetch(txDesc).map { $0.toSnapshot() }
+            transactions = try modelContext.fetch(txDesc).map { record in
+                var snapshot = record.toSnapshot()
+                snapshot.merchantName = preferences.merchantName(for: snapshot.merchantName)
+                return snapshot
+            }
             budgets = try modelContext.fetch(budgetDesc).map { $0.toSnapshot() }
             loans = try modelContext.fetch(loanDesc)
                 .map { $0.toSnapshot() }
@@ -103,6 +107,8 @@ final class LedgerStore {
         advanceCounterparty: String = "",
         categoryId: String,
         paymentMethod: String,
+        fundingSource: String? = nil,
+        transactionContent: String = "",
         merchant: String = "",
         merchantNote: String,
         timestamp: Date,
@@ -124,6 +130,8 @@ final class LedgerStore {
                     amountCents: personalCents,
                     categoryId: categoryId,
                     paymentMethod: paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
+                    fundingSource: fundingSource?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    transactionContent: transactionContent.trimmingCharacters(in: .whitespacesAndNewlines),
                     merchant: cleanMerchant,
                     merchantNote: cleanNote,
                     counterparty: advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -148,6 +156,8 @@ final class LedgerStore {
                 dueAt: nil,
                 note: advNote,
                 paymentMethod: paymentMethod,
+                fundingSource: fundingSource,
+                transactionContent: transactionContent,
                 linkedExpenseUid: expenseUid
             )
             preferences.lastExpenseCategoryId = categoryId
@@ -160,6 +170,8 @@ final class LedgerStore {
             amountCents: amountCents,
             categoryId: categoryId,
             paymentMethod: paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
+            fundingSource: fundingSource?.trimmingCharacters(in: .whitespacesAndNewlines),
+            transactionContent: transactionContent.trimmingCharacters(in: .whitespacesAndNewlines),
             merchant: cleanMerchant,
             merchantNote: cleanNote,
             counterparty: advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -188,11 +200,14 @@ final class LedgerStore {
                 amountCents: draft.amountCents,
                 categoryId: draft.categoryId,
                 paymentMethod: draft.paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines),
+                fundingSource: draft.fundingSource.trimmingCharacters(in: .whitespacesAndNewlines),
+                transactionContent: draft.transactionContent.trimmingCharacters(in: .whitespacesAndNewlines),
                 merchant: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
                 merchantNote: draft.note.trimmingCharacters(in: .whitespacesAndNewlines),
                 timestamp: draft.timestamp,
                 source: .import,
-                externalDedupKey: draft.externalDedupKey
+                externalDedupKey: draft.externalDedupKey,
+                tags: draft.tags
             )
             modelContext.insert(record)
             insertedUids.append(record.uid)
@@ -223,6 +238,8 @@ final class LedgerStore {
         categoryId: String,
         timestamp: Date,
         paymentMethod: String,
+        fundingSource: String? = nil,
+        transactionContent: String = "",
         merchant: String = "",
         merchantNote: String,
         counterparty: String? = nil,
@@ -237,6 +254,8 @@ final class LedgerStore {
         target.categoryId = categoryId
         target.timestamp = timestamp
         target.paymentMethod = paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.fundingSource = fundingSource?.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.transactionContent = transactionContent.trimmingCharacters(in: .whitespacesAndNewlines)
         target.merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         target.merchantNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
         if let counterparty {
@@ -279,6 +298,9 @@ final class LedgerStore {
             amountCents: refundCents,
             categoryId: parent.categoryId,
             paymentMethod: parent.paymentMethod,
+            fundingSource: parent.fundingSource,
+            transactionContent: parent.transactionContent,
+            merchant: parent.merchant,
             merchantNote: trimmedNote.isEmpty ? defaultNote : trimmedNote,
             counterparty: parent.counterparty,
             parentTransactionUid: parent.uid,
@@ -301,6 +323,8 @@ final class LedgerStore {
         dueAt: Date? = nil,
         note: String = "",
         paymentMethod: String = "",
+        fundingSource: String? = nil,
+        transactionContent: String = "",
         linkedExpenseUid: String? = nil
     ) throws -> String {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
@@ -335,6 +359,8 @@ final class LedgerStore {
             amountCents: amountCents,
             categoryId: "loan",
             paymentMethod: cleanPay,
+            fundingSource: fundingSource,
+            transactionContent: transactionContent,
             merchantNote: cleanNote.isEmpty ? defaultNote : cleanNote,
             counterparty: cleanPerson,
             loanUid: loan.uid,
@@ -442,7 +468,8 @@ final class LedgerStore {
         case .restore(let snapshot):
             guard fetchTransaction(uid: snapshot.uid) == nil else { return }
             restoreDeletedTransaction(snapshot)
-        case .remove(let snapshot):
+        case .remove(var snapshot):
+            snapshot.merchantName = snapshot.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
             guard fetchTransaction(uid: snapshot.uid)?.toSnapshot() == snapshot,
                   !loans.contains(where: { $0.linkedExpenseUid == snapshot.uid }) else {
                 showToast("账单已变化，无法撤销")
@@ -465,6 +492,8 @@ final class LedgerStore {
             amountCents: snapshot.amountCents,
             categoryId: snapshot.categoryId,
             paymentMethod: snapshot.paymentMethod,
+            fundingSource: snapshot.fundingSource,
+            transactionContent: snapshot.transactionContent,
             merchant: snapshot.merchant,
             merchantNote: snapshot.merchantNote,
             counterparty: snapshot.counterparty,
@@ -639,7 +668,8 @@ final class LedgerStore {
             amountCents: rule.amountCents,
             categoryId: rule.categoryId,
             paymentMethod: rule.paymentMethod,
-            merchantNote: rule.title,
+            transactionContent: rule.title,
+            merchantNote: "",
             timestamp: now,
             source: .recurring,
             externalDedupKey: dedupKey

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 账单 CSV 导出器（附带 UTF-8 BOM 以确保 Excel 正确识别中文，与 Android CsvExporter.kt 保持列结构一致）
+/// 账单 CSV 导出器（附带 UTF-8 BOM 以确保 Excel 正确识别中文，保留原列顺序，末尾追加扩展字段）
 enum CsvExporter {
     static func buildCsvData(
         transactions: [TransactionSnapshot],
@@ -8,7 +8,7 @@ enum CsvExporter {
     ) -> Data {
         var lines: [String] = []
         lines.reserveCapacity(transactions.count + 1)
-        lines.append("日期,时间,账务类型,资金方向,分类,金额(元),支付方式,支付对象,备注,标签,记账方式")
+        lines.append("日期,时间,账务类型,资金方向,分类,金额(元),支付方式,支付对象,备注,标签,记账方式,资金来源,交易内容,统一商家名")
 
         for tx in transactions {
             let date = Formatters.formatDateKey(date: tx.timestamp)
@@ -22,7 +22,7 @@ enum CsvExporter {
             let note = csvEscape(tx.merchantNote)
             let tags = csvEscape(tx.tags.joined(separator: " / "))
             let source = tx.source.displayLabel
-            lines.append("\(date),\(time),\(typeLabel),\(dirLabel),\(catName),\(amountStr),\(pay),\(merchant),\(note),\(tags),\(source)")
+            lines.append("\(date),\(time),\(typeLabel),\(dirLabel),\(catName),\(amountStr),\(csvEscape(pay)),\(merchant),\(note),\(tags),\(source),\(csvEscape(tx.fundingSource)),\(csvEscape(tx.transactionContent)),\(csvEscape(tx.merchantName))")
         }
 
         let content = lines.joined(separator: "\n") + "\n"

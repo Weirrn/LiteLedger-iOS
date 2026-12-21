@@ -164,14 +164,12 @@ enum MerchantCategoryMatcher {
                   validCategoryIds.contains(tx.categoryId),
                   tx.categoryId != "other" else { continue }
 
-            let title = tx.merchant.isEmpty ? tx.merchantNote : tx.merchant
-            let txNormalized = normalizeMerchant(title)
-            guard txNormalized.count >= 2 else { continue }
-            guard txNormalized == normalizedMerchant
-                    || txNormalized.contains(normalizedMerchant)
-                    || normalizedMerchant.contains(txNormalized) else {
-                continue
+            let matched = [tx.merchantName, tx.merchant].contains { name in
+                let candidate = normalizeMerchant(name)
+                return candidate.count >= 2 && (candidate.contains(normalizedMerchant)
+                    || normalizedMerchant.contains(candidate))
             }
+            guard matched else { continue }
 
             if let prev = counts[tx.categoryId] {
                 counts[tx.categoryId] = (prev.count + 1, max(prev.latest, tx.timestamp))

@@ -91,7 +91,8 @@ enum DuplicateBillDetector {
                 let draftNorm = MerchantCategoryMatcher.normalizeMerchant(draft.merchant)
                 let existingNorm = MerchantCategoryMatcher.normalizeMerchant(existingTitle)
                 let bothHaveMerchant = draftNorm.count >= 2 && existingNorm.count >= 2
-                let similar = bothHaveMerchant && isMerchantSimilar(draft.merchant, existingTitle)
+                let similar = bothHaveMerchant && (isMerchantSimilar(draft.merchant, existingTitle)
+                    || (!existing.merchantName.isEmpty && isMerchantSimilar(draft.merchant, existing.merchantName)))
                 let samePaymentMethod = !draft.paymentMethod.isEmpty
                     && !existing.paymentMethod.isEmpty
                     && draft.paymentMethod == existing.paymentMethod

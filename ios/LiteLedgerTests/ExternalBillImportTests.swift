@@ -3,6 +3,25 @@ import XCTest
 @testable import LiteLedger
 
 final class ExternalBillImportTests: XCTestCase {
+    func testAlipayTradeKeepsMerchantProductAndRemark() throws {
+        let csv = """
+        交易时间,交易分类,交易对方,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,备注
+        2026-12-21 15:30:00,餐饮,瑞幸咖啡,生椰拿铁,支出,15.90,招商银行储蓄卡(1234),交易成功,123456789,使用了优惠券
+        """
+        let file = try ExternalBillParser.parse(data: Data(csv.utf8), fileName: "alipay.csv")
+        let drafts = BillImportService.buildDrafts(
+            from: [file], existingTransactions: [], customCategories: [],
+            availablePaymentMethods: PaymentMethodDefaults.all
+        )
+        let draft = try XCTUnwrap(drafts.first)
+        XCTAssertEqual(draft.paymentMethod, "支付宝")
+        XCTAssertEqual(draft.fundingSource, "招商银行储蓄卡")
+        XCTAssertEqual(draft.title, "瑞幸咖啡")
+        XCTAssertEqual(draft.transactionContent, "生椰拿铁")
+        XCTAssertEqual(draft.note, "使用了优惠券")
+        XCTAssertEqual(draft.categoryId, "food_takeout")
+    }
+
 
     func testAlipayCashbookGB18030CsvParsingAndCategoryCorrection() throws {
         let csvText = [
@@ -34,11 +53,12 @@ final class ExternalBillImportTests: XCTestCase {
         )
         XCTAssertEqual(drafts.count, 3)
 
-        // 第一条（按时间倒序）：蒸旺 -> 外购，清洗掉前缀
+        // 第一条（按时间倒序）：蒸旺 -> 餐饮，清洗掉前缀
         XCTAssertEqual(drafts[0].title, "蒸旺")
         XCTAssertEqual(drafts[0].amountCents, 300)
         XCTAssertEqual(drafts[0].categoryId, "food_takeout")
-        XCTAssertEqual(drafts[0].paymentMethod, "余额宝")
+        XCTAssertEqual(drafts[0].paymentMethod, "支付宝")
+        XCTAssertEqual(drafts[0].fundingSource, "余额宝")
         XCTAssertTrue(drafts[0].isSelected)
 
         // 第二条：美团骑行原分类是“生活服务”，应自动纠偏为交通
@@ -162,17 +182,19 @@ final class ExternalBillImportTests: XCTestCase {
         )
         XCTAssertEqual(drafts.count, 2)
 
-        // 拼多多：已精确识别重复并默认取消勾选，银行卡归一为“储蓄卡”
-        XCTAssertEqual(drafts[0].paymentMethod, "储蓄卡")
+        // 拼多多：已精确识别重复并默认取消勾选，保留银行和卡种
+        XCTAssertEqual(drafts[0].paymentMethod, "微信支付")
+        XCTAssertEqual(drafts[0].fundingSource, "建设银行储蓄卡")
         XCTAssertEqual(drafts[0].categoryId, "shopping")
         XCTAssertTrue(drafts[0].isDuplicate)
         XCTAssertFalse(drafts[0].isSelected)
 
-        // 潮味坊汤粉世家：归入外购，未重复，默认勾选
+        // 潮味坊汤粉世家：归入餐饮，未重复，默认勾选
         XCTAssertEqual(drafts[1].title, "潮味坊汤粉世家")
         XCTAssertEqual(drafts[1].amountCents, 3000)
         XCTAssertEqual(drafts[1].categoryId, "food_takeout")
-        XCTAssertEqual(drafts[1].paymentMethod, "零钱")
+        XCTAssertEqual(drafts[1].paymentMethod, "微信支付")
+        XCTAssertEqual(drafts[1].fundingSource, "零钱")
         XCTAssertFalse(drafts[1].isDuplicate)
         XCTAssertTrue(drafts[1].isSelected)
     }

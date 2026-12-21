@@ -41,9 +41,16 @@ final class QuickCaptureTests: XCTestCase {
         XCTAssertEqual(draft.type, .expense)
         XCTAssertEqual(draft.merchant, "瑞幸咖啡(科技园店)")
         XCTAssertEqual(draft.categoryId, "food_takeout")
-        XCTAssertEqual(draft.paymentMethod, "零钱")
-        XCTAssertEqual(draft.remark, "生椰拿铁 大杯")
+        XCTAssertEqual(draft.paymentMethod, "微信支付")
+        XCTAssertEqual(draft.fundingSource, "零钱")
+        XCTAssertEqual(draft.transactionContent, "生椰拿铁 大杯")
+        XCTAssertTrue(draft.remark.isEmpty)
         XCTAssertNotNil(draft.transactionId)
+    }
+
+    func testAlipayCardAndMissingSource() {
+        XCTAssertEqual(BillParser.extractFundingSource("支付宝\n付款方式：招商银行储蓄卡(1234)"), "招商银行储蓄卡")
+        XCTAssertEqual(BillParser.extractFundingSource("支付宝\n支付成功"), "")
     }
 
     func testAlipayCouponPaymentSelectsActualAmountNotOriginal() {
@@ -61,7 +68,8 @@ final class QuickCaptureTests: XCTestCase {
         XCTAssertEqual(draft.originalAmountCents, 3500)
         XCTAssertEqual(draft.discountCents, 700)
         XCTAssertEqual(draft.merchant, "麦当劳餐厅")
-        XCTAssertEqual(draft.paymentMethod, "余额宝")
+        XCTAssertEqual(draft.paymentMethod, "支付宝")
+        XCTAssertEqual(draft.fundingSource, "余额宝")
         XCTAssertFalse(draft.uncertainFields.contains("amount"))
     }
 
@@ -437,6 +445,10 @@ final class QuickCaptureTests: XCTestCase {
             }
             var draft = try XCTUnwrap(coordinator.activeSession?.primaryDraft)
             draft.amountCents = 2950
+            draft.tags = ["下午茶", "非刚需"]
+            draft.transactionContent = "生椰拿铁"
+            draft.fundingSource = "招商银行储蓄卡"
+            draft.remark = "使用了优惠券"
             draft.categoryId = "entertainment"
             draft.categoryName = "娱乐"
 
@@ -457,6 +469,10 @@ final class QuickCaptureTests: XCTestCase {
 
             XCTAssertEqual(store.transactions.count, 1)
             XCTAssertEqual(store.transactions[0].amountCents, 2950)
+            XCTAssertEqual(store.transactions[0].tags, draft.tags)
+            XCTAssertEqual(store.transactions[0].fundingSource, draft.fundingSource)
+            XCTAssertEqual(store.transactions[0].transactionContent, draft.transactionContent)
+            XCTAssertEqual(store.transactions[0].merchantNote, draft.remark)
             XCTAssertEqual(store.transactions[0].categoryId, "entertainment")
             XCTAssertEqual(preferences.merchantCategoryRules.count, 1)
             XCTAssertEqual(preferences.merchantCategoryRules[0].categoryId, "entertainment")

@@ -303,3 +303,35 @@ private struct ReceiptCameraPicker: UIViewControllerRepresentable {
         }
     }
 }
+
+struct FundingSourceField: View {
+    @Binding var selection: String
+    let sources: [String]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wallet.bifold")
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            TextField("资金来源", text: $selection)
+                .accessibilityLabel("资金来源")
+            Menu {
+                Button("不填") { selection = "" }
+                ForEach(sources, id: \.self) { source in
+                    Button { selection = source } label: {
+                        if selection == source {
+                            Label(source, systemImage: "checkmark")
+                        } else {
+                            Text(source)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.subheadline.weight(.medium))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("选择资金来源")
+        }
+    }
+}

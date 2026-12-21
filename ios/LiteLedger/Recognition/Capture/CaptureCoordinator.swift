@@ -242,7 +242,9 @@ final class CaptureCoordinator {
                     createdAt: txDate,
                     dueAt: nil,
                     note: cleanRemark.isEmpty ? cleanMerchant : cleanRemark,
-                    paymentMethod: draft.paymentMethod
+                    paymentMethod: draft.paymentMethod,
+                    fundingSource: draft.fundingSource,
+                    transactionContent: draft.transactionContent
                 )
                 let amountLabel = Formatters.formatYuan(cents: draft.amountCents, privacyBlur: preferences.privacyBlurEnabled)
                 toastText = "已记录 \(amountLabel) · \(direction.displayLabel)"
@@ -254,11 +256,14 @@ final class CaptureCoordinator {
                     amountCents: draft.amountCents,
                     categoryId: cat.id,
                     paymentMethod: draft.paymentMethod,
+                    fundingSource: draft.fundingSource,
+                    transactionContent: draft.transactionContent,
                     merchant: cleanMerchant,
                     merchantNote: cleanRemark,
                     timestamp: txDate,
                     source: .ocr,
-                    externalDedupKey: dedupKey
+                    externalDedupKey: dedupKey,
+                    tags: draft.tags
                 )
 
                 // 仅在用户确认入账后才保存「记住该商户的分类」规则

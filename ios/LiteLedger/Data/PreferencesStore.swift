@@ -11,6 +11,8 @@ final class PreferencesStore {
         static let lastExpenseCategory = "pref_last_expense_category"
         static let lastIncomeCategory = "pref_last_income_category"
         static let customCategories = "pref_custom_categories_json"
+        static let fundingSources = "pref_funding_sources_json"
+        static let merchantAliases = "pref_merchant_aliases_json"
         static let paymentMethods = "pref_payment_methods_json"
         static let quickTemplates = "pref_quick_templates_json"
         static let expenseCategoryOrder = "pref_expense_category_order_json"
@@ -41,6 +43,19 @@ final class PreferencesStore {
 
     var customCategories: [CustomCategoryDef] {
         didSet { Self.encode(customCategories, forKey: Keys.customCategories, in: defaults) }
+    }
+
+    var fundingSources: [String] {
+        didSet { Self.encode(fundingSources, forKey: Keys.fundingSources, in: defaults) }
+    }
+
+    var merchantAliases: [String: String] {
+        didSet { Self.encode(merchantAliases, forKey: Keys.merchantAliases, in: defaults) }
+    }
+
+    func merchantName(for raw: String) -> String {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return merchantAliases[name.lowercased()] ?? name
     }
 
     var paymentMethods: [String] {
@@ -92,7 +107,16 @@ final class PreferencesStore {
 
         self.customCategories = Self.decode([CustomCategoryDef].self, forKey: Keys.customCategories, in: defaults) ?? []
         let decodedPay = Self.decode([String].self, forKey: Keys.paymentMethods, in: defaults)
-        self.paymentMethods = (decodedPay?.isEmpty == false ? decodedPay! : PaymentMethodDefaults.all)
+        let sources = Self.decode([String].self, forKey: Keys.fundingSources, in: defaults)
+        let old = (decodedPay ?? []).map { PaymentMethodDefaults.split($0, source: nil) }
+        if sources == nil {
+            self.paymentMethods = (PaymentMethodDefaults.all + old.map(\.method)).filter { !$0.isEmpty }.uniquedNames
+            self.fundingSources = (PaymentMethodDefaults.sources + old.map(\.source)).filter { !$0.isEmpty }.uniquedNames
+        } else {
+            self.paymentMethods = decodedPay ?? PaymentMethodDefaults.all
+            self.fundingSources = sources ?? []
+        }
+        self.merchantAliases = Self.decode([String: String].self, forKey: Keys.merchantAliases, in: defaults) ?? [:]
         self.quickTemplates = Self.decode([QuickTemplateDef].self, forKey: Keys.quickTemplates, in: defaults) ?? QuickTemplateDef.defaults
         self.expenseCategoryOrder = Self.decode([String].self, forKey: Keys.expenseCategoryOrder, in: defaults) ?? []
         self.incomeCategoryOrder = Self.decode([String].self, forKey: Keys.incomeCategoryOrder, in: defaults) ?? []
@@ -108,6 +132,10 @@ final class PreferencesStore {
         }
         self.merchantCategoryRules = Self.decode([MerchantCategoryRule].self, forKey: Keys.merchantCategoryRules, in: defaults) ?? []
         self.liveContainerLaunchURL = defaults.string(forKey: Keys.liveContainerLaunchURL) ?? ""
+        if sources == nil {
+            Self.encode(paymentMethods, forKey: Keys.paymentMethods, in: defaults)
+            Self.encode(fundingSources, forKey: Keys.fundingSources, in: defaults)
+        }
     }
 
     func addOrUpdateCustomCategory(_ def: CustomCategoryDef) {
@@ -246,5 +274,12 @@ final class PreferencesStore {
     private static func decode<T: Decodable>(_ type: T.Type, forKey key: String, in defaults: UserDefaults) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+}
+
+extension Array where Element == String {
+    var uniquedNames: [String] {
+        var seen = Set<String>()
+        return filter { seen.insert($0).inserted }
     }
 }

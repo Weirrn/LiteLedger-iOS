@@ -174,6 +174,9 @@ struct TransactionRowView: View {
         if !tx.paymentMethod.isEmpty {
             parts.append(tx.paymentMethod)
         }
+        if !tx.fundingSource.isEmpty && tx.fundingSource != tx.paymentMethod {
+            parts.append(tx.fundingSource)
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -220,6 +223,12 @@ struct TransactionRowView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .layoutPriority(2)
                     }
+                }
+                if !tx.transactionContent.isEmpty && tx.transactionContent != primaryTitle {
+                    Text(tx.transactionContent)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 }
 
                 HStack(spacing: 6) {

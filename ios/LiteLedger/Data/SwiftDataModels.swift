@@ -9,6 +9,8 @@ final class TransactionRecord {
     var amountCents: Int64
     var categoryId: String
     var paymentMethod: String
+    var fundingSource: String?
+    var transactionContent: String = ""
     var merchant: String = ""
     var merchantNote: String
     var counterparty: String
@@ -27,6 +29,8 @@ final class TransactionRecord {
         amountCents: Int64,
         categoryId: String,
         paymentMethod: String = "",
+        fundingSource: String? = nil,
+        transactionContent: String = "",
         merchant: String = "",
         merchantNote: String = "",
         counterparty: String = "",
@@ -44,6 +48,8 @@ final class TransactionRecord {
         self.amountCents = amountCents
         self.categoryId = categoryId
         self.paymentMethod = paymentMethod
+        self.fundingSource = fundingSource
+        self.transactionContent = transactionContent
         self.merchant = merchant
         self.merchantNote = merchantNote
         self.counterparty = counterparty
@@ -99,13 +105,16 @@ final class TransactionRecord {
     }
 
     func toSnapshot() -> TransactionSnapshot {
-        TransactionSnapshot(
+        let payment = PaymentMethodDefaults.split(paymentMethod, source: fundingSource)
+        return TransactionSnapshot(
             uid: uid,
             type: type,
             cashFlowDirection: cashFlowDirection,
             amountCents: amountCents,
             categoryId: categoryId,
-            paymentMethod: paymentMethod,
+            paymentMethod: payment.method,
+            fundingSource: payment.source,
+            transactionContent: transactionContent,
             merchant: merchant,
             merchantNote: merchantNote,
             counterparty: counterparty,

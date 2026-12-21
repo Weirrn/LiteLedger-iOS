@@ -16,7 +16,8 @@ final class BillParserTests: XCTestCase {
         XCTAssertEqual(tx.originalAmountCents, 4800)
         XCTAssertEqual(tx.discountCents, 600)
         XCTAssertEqual(tx.categoryId, "food_takeout")
-        XCTAssertEqual(tx.paymentMethod, "零钱")
+        XCTAssertEqual(tx.paymentMethod, "微信支付")
+        XCTAssertEqual(tx.fundingSource, "零钱")
     }
 
     func testPaymentFailureScreenshotIsBlocked() {

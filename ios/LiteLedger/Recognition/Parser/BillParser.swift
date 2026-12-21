@@ -244,7 +244,6 @@ enum BillParser {
             notices.append(typeNotice)
         }
 
-        let remarkText = itemDescription.isEmpty ? "" : itemDescription
         var confidence = catMatch.matchedByRule ? 0.88 : 0.72
         if amountOutcome.isAmbiguous { confidence = min(confidence, 0.52) }
         if typeOutcome.needsTypeReview { confidence = min(confidence, 0.65) }
@@ -258,10 +257,12 @@ enum BillParser {
                 categoryId: catMatch.categoryId,
                 categoryName: catMatch.categoryName,
                 paymentMethod: paymentMethod,
+                fundingSource: extractFundingSource(rawText),
+                transactionContent: itemDescription,
                 transactionDate: txDate ?? now,
                 originalAmountCents: amountOutcome.original,
                 discountCents: amountOutcome.discount,
-                remark: remarkText,
+                remark: "",
                 transactionId: txId,
                 confidence: confidence,
                 needsReview: !uncertain.isEmpty,
@@ -383,6 +384,7 @@ enum BillParser {
                     categoryId: cat.categoryId,
                     categoryName: cat.categoryName,
                     paymentMethod: pay,
+                    fundingSource: extractFundingSource(line),
                     transactionDate: date,
                     remark: "",
                     confidence: 0.78,
@@ -631,6 +633,7 @@ enum BillParser {
     private static func extractMerchant(lines: [String]) -> String {
         let explicitPrefixes = ["收款商户", "商户名称", "收款方", "商户全称", "付款方", "转账给", "商家", "门店", "对方账户"]
         for (idx, line) in lines.enumerated() {
+            if line.contains("付款方式") || line.contains("收款方备注") { continue }
             for prefix in explicitPrefixes {
                 if let range = line.range(of: prefix) {
                     let tail = String(line[range.upperBound...])
@@ -662,7 +665,7 @@ enum BillParser {
     }
 
     private static func extractItemDescription(lines: [String], merchant: String) -> String {
-        let descPrefixes = ["商品说明", "商品详情", "商品名称", "商品", "交易说明", "转账说明", "付款备注", "备注"]
+        let descPrefixes = ["商品说明", "商品详情", "商品名称", "商品", "交易说明", "转账说明", "交易内容"]
         for (idx, line) in lines.enumerated() {
             for prefix in descPrefixes {
                 // 排除 "商品金额"、"商品原价"、"商品总额"
@@ -692,7 +695,7 @@ enum BillParser {
             "微信支付", "支付宝", "微信转账", "支付宝转账", "支付成功", "付款成功", "退款成功",
             "收款成功", "已收钱", "账单详情", "交易成功", "当前状态", "支付时间", "创建时间",
             "退款时间", "转账时间", "支付方式", "付款方式", "实付", "合计", "总计", "账单凭证",
-            "原价", "商品金额", "优惠金额", "实际支付", "零钱", "余额宝", "原路退回"
+            "商品", "交易内容", "资金来源", "备注", "原价", "优惠金额", "实际支付", "零钱", "余额宝", "原路退回"
         ]
         if skipTokens.contains(where: { raw == $0 || raw.hasPrefix($0) }) { return true }
         if raw.allSatisfy({ $0.isNumber || $0 == "." || $0 == "-" || $0 == "+" || $0 == "¥" || $0 == "￥" || $0 == " " }) {
@@ -716,39 +719,43 @@ enum BillParser {
         platform: PaymentPlatform = .unknown,
         available: [String] = PaymentMethodDefaults.all
     ) -> String {
-        let lower = rawText.lowercased()
-        // 先检查支付方式行，避免商户名里带关键字造成误判
-        let lines = rawText.components(separatedBy: .newlines)
-        let payContext = lines.first(where: {
-            $0.contains("支付方式") || $0.contains("付款方式") || $0.contains("原路退回")
-        })?.lowercased() ?? lower
+        if let channel = available.first(where: { !$0.isEmpty && rawText == $0 }) { return channel }
+        if rawText.localizedCaseInsensitiveContains("Apple Pay") { return "Apple Pay" }
+        let detected = platform == .unknown ? detectPaymentPlatform(rawText: rawText) : platform
+        // 卡种只能说明扣款来源，不能据此认定为银行卡直付。
+        if detected == .bank && !rawText.contains("银行卡直付") && rawText != "银行卡" { return "" }
+        if detected != .unknown { return detected.displayName }
+        return rawText.contains("现金支付") || rawText == "现金" ? "现金" : ""
+    }
 
-        let inspectTargets = [payContext, lower]
-        for text in inspectTargets {
-            if text.contains("信用卡") || text.contains("花呗") || text.contains("白条") {
-                return available.first(where: { $0.contains("信用卡") || $0.contains("花呗") }) ?? "信用卡"
+    static func extractFundingSource(_ text: String) -> String {
+        let lines = text.components(separatedBy: .newlines)
+        let labels = ["支付方式", "付款方式", "资金来源", "原路退回至", "原路退回"]
+        for (index, line) in lines.enumerated() {
+            guard let label = labels.first(where: { line.contains($0) }),
+                  let range = line.range(of: label) else { continue }
+            var value = String(line[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: " ：:\t"))
+            if value.isEmpty && index + 1 < lines.count {
+                value = lines[index + 1]
+                let knownSource = PaymentMethodDefaults.sources.contains(value) || value == "微信零钱"
+                if !knownSource && !value.contains("银行") && !value.contains("卡") { continue }
             }
-            if text.contains("储蓄卡") || text.contains("借记卡") || text.contains("银联") || text.contains("云闪付") || text.contains("银行") {
-                return available.first(where: { $0.contains("储蓄卡") || $0.contains("银行") }) ?? "储蓄卡"
-            }
-            if text.contains("余额宝") {
-                return available.first(where: { $0.contains("余额宝") || $0.contains("支付宝") }) ?? "余额宝"
-            }
-            if text.contains("零钱通") || text.contains("零钱") {
-                return available.first(where: { $0.contains("零钱") || $0.contains("微信") }) ?? "零钱"
-            }
-            if text.contains("现金") {
-                return available.first(where: { $0.contains("现金") }) ?? "现金"
-            }
+            let source = cleanSource(value)
+            if !source.isEmpty && !PaymentMethodDefaults.all.contains(source) { return source }
         }
-
-        if platform == .wechat || lower.contains("微信") {
-            return available.first(where: { $0.contains("零钱") || $0.contains("微信") }) ?? "零钱"
-        }
-        if platform == .alipay || lower.contains("支付宝") {
-            return available.first(where: { $0.contains("余额宝") || $0.contains("支付宝") }) ?? "余额宝"
+        for line in lines {
+            let value = cleanSource(line)
+            if PaymentMethodDefaults.sources.contains(value) || value == "微信零钱" { return value }
+            if value.count <= 24 && ["储蓄卡", "借记卡", "信用卡"].contains(where: { value.hasSuffix($0) }) {
+                return value
+            }
         }
         return ""
+    }
+
+    static func cleanSource(_ raw: String) -> String {
+        raw.replacingOccurrences(of: #"[（(]\s*(尾号)?\d+\s*[)）]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - 时间与交易单号提取

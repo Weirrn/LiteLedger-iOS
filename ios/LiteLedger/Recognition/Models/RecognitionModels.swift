@@ -221,6 +221,9 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
     var categoryName: String
     var subCategory: String?
     var paymentMethod: String
+    var fundingSource: String
+    var transactionContent: String
+    var tags: [String] = []
     var transactionDate: Date?
     var originalAmountCents: Int64
     var discountCents: Int64
@@ -248,6 +251,8 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         categoryName: String = "其他",
         subCategory: String? = nil,
         paymentMethod: String = "",
+        fundingSource: String = "",
+        transactionContent: String = "",
         transactionDate: Date? = nil,
         originalAmountCents: Int64 = 0,
         discountCents: Int64 = 0,
@@ -274,6 +279,8 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         self.categoryName = categoryName
         self.subCategory = subCategory
         self.paymentMethod = paymentMethod
+        self.fundingSource = fundingSource
+        self.transactionContent = transactionContent
         self.transactionDate = transactionDate
         self.originalAmountCents = originalAmountCents
         self.discountCents = discountCents

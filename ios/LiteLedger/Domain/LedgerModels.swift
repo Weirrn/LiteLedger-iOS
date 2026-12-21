@@ -139,7 +139,22 @@ enum AnalyticsPeriod: String, CaseIterable, Identifiable, Sendable {
 // MARK: - 支付方式默认列表
 
 enum PaymentMethodDefaults {
-    static let all: [String] = ["零钱", "余额宝", "信用卡", "储蓄卡", "现金"]
+    static let all: [String] = ["支付宝", "微信支付", "云闪付", "Apple Pay", "银行卡", "现金"]
+    static let sources = ["零钱", "零钱通", "支付宝余额", "余额宝", "花呗", "信用卡", "储蓄卡", "现金"]
+
+    static func split(_ method: String, source: String?) -> (method: String, source: String) {
+        if let source { return (method, source) }
+        switch method {
+        case "零钱", "零钱通", "微信零钱": return ("微信支付", method)
+        case "支付宝余额", "余额宝", "花呗": return ("支付宝", method)
+        case "现金": return ("现金", method)
+        default:
+            if ["储蓄卡", "借记卡", "信用卡"].contains(where: { method.contains($0) }) {
+                return ("", method)
+            }
+            return (method, "")
+        }
+    }
 }
 
 // MARK: - 分类与 SF Symbols / Emoji 目录
@@ -284,7 +299,7 @@ struct BillTagDef: Codable, Identifiable, Hashable, Sendable {
 enum CategoryCatalog {
     static let defaultExpenseCategories: [LedgerCategory] = [
         LedgerCategory(id: "food_homemade", name: "自做", type: .expense, iconKey: "kitchen", colorHex: 0xFFF59E0B, isCustom: false),
-        LedgerCategory(id: "food_takeout", name: "外购", type: .expense, iconKey: "restaurant", colorHex: 0xFFEA580C, isCustom: false),
+        LedgerCategory(id: "food_takeout", name: "餐饮", type: .expense, iconKey: "restaurant", colorHex: 0xFFEA580C, isCustom: false),
         LedgerCategory(id: "transport", name: "交通", type: .expense, iconKey: "subway", colorHex: 0xFF2563EB, isCustom: false),
         LedgerCategory(id: "shopping", name: "购物", type: .expense, iconKey: "shopping", colorHex: 0xFFEC4899, isCustom: false),
         LedgerCategory(id: "housing", name: "居住", type: .expense, iconKey: "home", colorHex: 0xFF4F46E5, isCustom: false),
@@ -432,6 +447,9 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
     let amountCents: Int64
     let categoryId: String
     let paymentMethod: String
+    let fundingSource: String
+    let transactionContent: String
+    var merchantName: String
     let merchant: String
     let merchantNote: String
     let counterparty: String
@@ -452,6 +470,8 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
         amountCents: Int64,
         categoryId: String,
         paymentMethod: String,
+        fundingSource: String = "",
+        transactionContent: String = "",
         merchant: String = "",
         merchantNote: String,
         counterparty: String,
@@ -469,6 +489,9 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
         self.amountCents = amountCents
         self.categoryId = categoryId
         self.paymentMethod = paymentMethod
+        self.fundingSource = fundingSource
+        self.transactionContent = transactionContent
+        self.merchantName = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         self.merchant = merchant
         self.merchantNote = merchantNote
         self.counterparty = counterparty
@@ -482,7 +505,8 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
     }
 
     func displayTitle(categoryName: String) -> String {
-        if !merchant.isEmpty { return merchant }
+        if !merchantName.isEmpty { return merchantName }
+        if !transactionContent.isEmpty { return transactionContent }
         if !merchantNote.isEmpty { return merchantNote }
         if !counterparty.isEmpty { return "\(type.displayLabel) · \(counterparty)" }
         return categoryName

@@ -88,6 +88,8 @@ enum OpenAICompatibleClient {
         let category: String?
         let subCategory: String?
         let paymentMethod: String?
+        let fundingSource: String?
+        let transactionContent: String?
         let transactionTime: String?
         let originalAmount: FlexibleDecimalValue?
         let discountAmount: FlexibleDecimalValue?
@@ -175,7 +177,7 @@ enum OpenAICompatibleClient {
                     aiCategory: item.category,
                     aiSubCategory: item.subCategory,
                     merchant: merchant,
-                    remark: remark,
+                    remark: item.transactionContent ?? remark,
                     customCategories: context.customCategories
                 )
                 resolvedCategoryId = aiCat.categoryId
@@ -184,9 +186,11 @@ enum OpenAICompatibleClient {
             }
 
             let date = item.transactionTime.flatMap { BillParser.extractDate(rawText: $0) }
-            let pay = item.paymentMethod.map {
-                BillParser.normalizePaymentMethod(rawText: $0, platform: context.paymentPlatform, available: context.paymentMethods)
-            } ?? ""
+            let rawMethod = item.paymentMethod ?? ""
+            let pay = BillParser.normalizePaymentMethod(
+                rawText: rawMethod, platform: context.paymentPlatform, available: context.paymentMethods
+            )
+            let funding = item.fundingSource.map(BillParser.cleanSource) ?? BillParser.extractFundingSource(rawMethod)
             let rawDraft = RecognizedTransactionDraft(
                 amountCents: amountCents,
                 currency: item.currency ?? "CNY",
@@ -195,7 +199,9 @@ enum OpenAICompatibleClient {
                 categoryId: resolvedCategoryId,
                 categoryName: resolvedCategoryName,
                 subCategory: item.subCategory,
-                paymentMethod: pay.isEmpty ? (item.paymentMethod ?? "") : pay,
+                paymentMethod: pay,
+                fundingSource: funding,
+                transactionContent: item.transactionContent ?? "",
                 transactionDate: date ?? Date(),
                 originalAmountCents: origCents,
                 discountCents: discCents,

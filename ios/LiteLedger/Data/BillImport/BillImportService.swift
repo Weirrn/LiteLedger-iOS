@@ -20,7 +20,7 @@ enum BillImportService {
         from files: [ParsedBillFile],
         existingTransactions: [TransactionSnapshot],
         customCategories: [CustomCategoryDef],
-        availablePaymentMethods: [String]
+        availablePaymentMethods _: [String]
     ) -> [ImportedBillDraft] {
         let existingDedupKeys = Set(existingTransactions.compactMap(\.externalDedupKey))
         var seenBatchKeys: Set<String> = []
@@ -33,10 +33,8 @@ enum BillImportService {
         for record in allRecords {
             let dedupKey = buildDedupKey(for: record)
             let categoryResult = resolveCategory(for: record, customCategories: customCategories)
-            let normalizedPay = normalizePaymentMethod(
-                record.rawPaymentMethod,
-                available: availablePaymentMethods
-            )
+            let channel = record.platform == .wechat ? "微信支付" : "支付宝"
+            let source = BillParser.cleanSource(record.rawPaymentMethod)
 
             // 1. 精确 dedupKey 查重 + 模糊多信号查重
             var matches: [DuplicateMatchInfo] = []
@@ -53,10 +51,10 @@ enum BillImportService {
                 let probe = RecognizedTransactionDraft(
                     amountCents: record.amountCents,
                     type: record.type,
-                    merchant: record.cleanedTitle,
+                    merchant: record.rawMerchant,
                     categoryId: categoryResult.categoryId,
                     categoryName: categoryResult.categoryName,
-                    paymentMethod: normalizedPay,
+                    paymentMethod: channel,
                     transactionDate: record.timestamp,
                     remark: record.note,
                     transactionId: record.transactionId
@@ -81,7 +79,7 @@ enum BillImportService {
             let isDuplicate = !matches.isEmpty || duplicateWithinBatch
             let defaultSelected = !record.isNeutral && !isDuplicate
 
-            let groupKey = normalizeMerchantGroupKey(record.cleanedTitle)
+            let groupKey = normalizeMerchantGroupKey(record.rawMerchant)
 
             drafts.append(
                 ImportedBillDraft(
@@ -92,9 +90,12 @@ enum BillImportService {
                     type: record.type,
                     amountCents: record.amountCents,
                     categoryId: categoryResult.categoryId,
-                    paymentMethod: normalizedPay,
+                    paymentMethod: channel,
+                    fundingSource: source == channel ? "" : source,
+                    transactionContent: record.transactionContent,
+                    tags: record.tags,
                     rawPaymentMethod: record.rawPaymentMethod,
-                    title: record.cleanedTitle,
+                    title: record.rawMerchant,
                     merchantGroupKey: groupKey,
                     note: record.note,
                     rawCategory: record.rawCategory,
@@ -129,7 +130,7 @@ enum BillImportService {
             return CategoryMatch(categoryId: CategoryCatalog.refundCategory.id, categoryName: CategoryCatalog.refundCategory.name, matchedByRule: true)
         }
 
-        let context = "\(record.rawMerchant) \(record.cleanedTitle) \(record.note) \(record.rawCategory)".lowercased()
+        let context = "\(record.rawMerchant) \(record.transactionContent) \(record.note) \(record.rawCategory)".lowercased()
 
         // 1. 强特征关键词优先纠偏（例如支付宝把“美团骑行”归入“生活服务”）
         if record.type == .expense {
@@ -150,8 +151,8 @@ enum BillImportService {
         if !isGenericRecharge {
             let classifierMatch = CategoryClassifier.classify(
                 type: record.type,
-                merchant: record.cleanedTitle,
-                contextText: "\(record.rawMerchant) \(record.note)",
+                merchant: record.rawMerchant,
+                contextText: "\(record.transactionContent) \(record.note)",
                 customCategories: customCategories
             )
             if classifierMatch.matchedByRule {
@@ -177,7 +178,7 @@ enum BillImportService {
                     type: record.type,
                     aiCategory: rawCat,
                     aiSubCategory: nil,
-                    merchant: record.cleanedTitle,
+                    merchant: record.rawMerchant,
                     remark: record.note,
                     customCategories: customCategories
                 )
@@ -209,41 +210,6 @@ enum BillImportService {
         if raw.contains("医疗") || raw.contains("健康") { return "medical" }
         if raw.contains("教育") || raw.contains("学习") || raw.contains("书籍") { return "education" }
         return nil
-    }
-
-    static func normalizePaymentMethod(_ raw: String, available: [String]) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return available.first ?? "零钱"
-        }
-
-        // 先精确匹配用户已有支付方式
-        if let exact = available.first(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return exact
-        }
-
-        // 常见渠道归一
-        if trimmed.contains("余额宝") {
-            return available.first(where: { $0.contains("余额宝") }) ?? "余额宝"
-        }
-        if trimmed.contains("零钱") {
-            return available.first(where: { $0.contains("零钱") }) ?? "零钱"
-        }
-        if trimmed.contains("信用卡") || trimmed.contains("花呗") || trimmed.contains("白条") {
-            return available.first(where: { $0.contains("信用卡") }) ?? "信用卡"
-        }
-        if trimmed.contains("储蓄卡") || trimmed.contains("借记卡") || trimmed.contains("银行") {
-            return available.first(where: { $0.contains("储蓄卡") }) ?? "储蓄卡"
-        }
-        if trimmed.contains("现金") {
-            return available.first(where: { $0.contains("现金") }) ?? "现金"
-        }
-
-        // 去掉括号中的卡号尾号
-        let stripped = trimmed
-            .replacingOccurrences(of: #"[（(]\d+[)）]"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return stripped.isEmpty ? (available.first ?? "零钱") : stripped
     }
 
     static func normalizeMerchantGroupKey(_ title: String) -> String {

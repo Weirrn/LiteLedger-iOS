@@ -22,18 +22,19 @@ enum SeedData {
 
         // 基础消费与收入
         _ = try? store.saveManualTransaction(
-            type: .expense, amountCents: 42_00, categoryId: "food_takeout",
-            paymentMethod: "零钱", merchantNote: "星巴克咖啡(大杯美式+牛角包)",
-            timestamp: ts(daysAgo: 0, hour: 9, minute: 15), source: .ocr
+            type: .expense, amountCents: 15_90, categoryId: "food_takeout",
+            paymentMethod: "支付宝", fundingSource: "招商银行储蓄卡",
+            transactionContent: "生椰拿铁", merchant: "瑞幸咖啡", merchantNote: "使用了优惠券",
+            timestamp: ts(daysAgo: 0, hour: 15, minute: 30), source: .ocr, tags: ["下午茶", "非刚需"]
         )
         _ = try? store.saveManualTransaction(
             type: .expense, amountCents: 32_00, categoryId: "food_takeout",
-            paymentMethod: "余额宝", merchantNote: "工作午餐 · 轻食沙拉",
+            paymentMethod: "支付宝", fundingSource: "余额宝", transactionContent: "轻食沙拉", merchantNote: "工作午餐",
             timestamp: ts(daysAgo: 0, hour: 12, minute: 20), source: .template
         )
         _ = try? store.saveManualTransaction(
             type: .expense, amountCents: 36_50, categoryId: "transport",
-            paymentMethod: "余额宝", merchantNote: "滴滴快车(软件园->万象天地)",
+            paymentMethod: "支付宝", fundingSource: "余额宝", transactionContent: "快车", merchant: "滴滴出行", merchantNote: "软件园到万象天地",
             timestamp: ts(daysAgo: 1, hour: 18, minute: 40), source: .manual
         )
         _ = try? store.saveManualTransaction(
@@ -45,7 +46,7 @@ enum SeedData {
         // 消费 + 部分退款示例
         if let hemaUid = try? store.saveManualTransaction(
             type: .expense, amountCents: 188_00, categoryId: "food_homemade",
-            paymentMethod: "信用卡", merchantNote: "盒马鲜生生鲜食材采购",
+            paymentMethod: "微信支付", fundingSource: "信用卡", transactionContent: "生鲜食材采购", merchant: "盒马鲜生", merchantNote: "",
             timestamp: ts(daysAgo: 2, hour: 19, minute: 10), source: .manual
         ) {
             _ = try? store.recordRefund(

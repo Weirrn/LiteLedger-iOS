@@ -157,45 +157,63 @@ struct PaymentMethodManagementSheet: View {
     @Environment(\.dismiss) private var dismiss
     let preferences: PreferencesStore
     @State private var newMethod = ""
+    @State private var editingSources = false
+
+    private var names: [String] {
+        editingSources ? preferences.fundingSources : preferences.paymentMethods
+    }
+
+    private func update(_ values: [String]) {
+        if editingSources {
+            preferences.fundingSources = values.uniquedNames
+        } else {
+            preferences.savePaymentMethods(values)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("新增支付方式") {
+                Picker("管理项目", selection: $editingSources) {
+                    Text("支付方式").tag(false)
+                    Text("资金来源").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .onChange(of: editingSources) { newMethod = "" }
+
+                Section {
                     HStack {
-                        TextField("例如：招行信用卡、花呗", text: $newMethod)
+                        TextField(editingSources ? "如招商银行储蓄卡" : "如京东支付", text: $newMethod)
                             .focused($field, equals: .method)
+                        let clean = newMethod.trimmingCharacters(in: .whitespacesAndNewlines)
                         Button("添加") {
-                            let clean = newMethod.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !clean.isEmpty else { return }
-                            preferences.savePaymentMethods(preferences.paymentMethods + [clean])
+                            update(names + [clean])
                             field = nil
                             newMethod = ""
                         }
-                        .disabled(newMethod.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(clean.isEmpty || names.contains(clean))
                     }
                 }
-
-                Section("当前支付方式（左滑删除，拖动排序）") {
-                    ForEach(preferences.paymentMethods, id: \.self) { method in
-                        Text(method)
+                Section(editingSources ? "常用资金来源" : "常用支付方式") {
+                    ForEach(names, id: \.self) { name in
+                        Label(name, systemImage: editingSources ? "wallet.bifold" : "creditcard")
+                            .deleteDisabled(!editingSources && names.count == 1)
                     }
                     .onDelete { offsets in
-                        var updated = preferences.paymentMethods
+                        var updated = names
                         updated.remove(atOffsets: offsets)
-                        if !updated.isEmpty {
-                            preferences.savePaymentMethods(updated)
-                        }
+                        update(updated)
                     }
                     .onMove { from, to in
-                        var updated = preferences.paymentMethods
+                        var updated = names
                         updated.move(fromOffsets: from, toOffset: to)
-                        preferences.savePaymentMethods(updated)
+                        update(updated)
                     }
                 }
             }
             .ledgerKeyboard($field)
-            .navigationTitle("支付方式")
+            .navigationTitle("支付设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -344,7 +362,7 @@ struct QuickTemplatesSheet: View {
     @State private var title = ""
     @State private var amountText = ""
     @State private var categoryId = "food_takeout"
-    @State private var paymentMethod = "零钱"
+    @State private var paymentMethod = ""
 
     var body: some View {
         NavigationStack {
@@ -358,7 +376,8 @@ struct QuickTemplatesSheet: View {
                                     amountCents: tpl.defaultAmountCents,
                                     categoryId: tpl.categoryId,
                                     paymentMethod: tpl.defaultPaymentMethod,
-                                    merchantNote: tpl.title,
+                                    transactionContent: tpl.title,
+                                    merchantNote: "",
                                     timestamp: Date(),
                                     source: .template
                                 )
@@ -412,6 +431,7 @@ struct QuickTemplatesSheet: View {
                         }
                     }
                     Picker("支付方式", selection: $paymentMethod) {
+                        Text("不填").tag("")
                         ForEach(preferences.paymentMethods, id: \.self) { m in
                             Text(m).tag(m)
                         }
@@ -461,7 +481,7 @@ struct RecurringBillsSheet: View {
     @State private var title = ""
     @State private var amountText = ""
     @State private var categoryId = "housing"
-    @State private var paymentMethod = "储蓄卡"
+    @State private var paymentMethod = ""
     @State private var dayOfMonth = 5
 
     var body: some View {
@@ -532,6 +552,7 @@ struct RecurringBillsSheet: View {
                         }
                     }
                     Picker("支付方式", selection: $paymentMethod) {
+                        Text("不填").tag("")
                         ForEach(preferences.paymentMethods, id: \.self) { m in
                             Text(m).tag(m)
                         }
@@ -568,5 +589,59 @@ struct RecurringBillsSheet: View {
                 }
             }
         }
+    }
+}
+
+struct MerchantAliasesView: View {
+    let store: LedgerStore
+    let preferences: PreferencesStore
+    @State private var original = ""
+    @State private var unified = ""
+
+    private var key: String { original.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var name: String { unified.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    TextField("原始商家名", text: $original)
+                    Menu {
+                        ForEach(store.transactions.prefix(300).map(\.merchant).filter { !$0.isEmpty }.uniquedNames.prefix(50), id: \.self) { value in
+                            Button(value) { original = value }
+                        }
+                    } label: {
+                        Label("最近商家", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
+                    }
+                }
+                TextField("统一名称，如瑞幸咖啡", text: $unified)
+                Button(preferences.merchantAliases[key] == nil ? "添加别名" : "更新别名") {
+                    preferences.merchantAliases[key] = name
+                    store.refreshAll()
+                    original = ""
+                    unified = ""
+                }
+                .disabled(key.isEmpty || name.isEmpty || key == name.lowercased())
+            } footer: {
+                Text("按完整名称匹配，忽略英文大小写。明细和排行使用统一名称，账单保留原名。")
+            }
+            Section("已设置") {
+                let keys = preferences.merchantAliases.keys.sorted()
+                ForEach(keys, id: \.self) { alias in
+                    Button {
+                        original = alias
+                        unified = preferences.merchantAliases[alias] ?? ""
+                    } label: {
+                        LabeledContent(alias, value: preferences.merchantAliases[alias] ?? "")
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onDelete { offsets in
+                    for index in offsets { preferences.merchantAliases.removeValue(forKey: keys[index]) }
+                    store.refreshAll()
+                }
+            }
+        }
+        .navigationTitle("商家别名")
     }
 }

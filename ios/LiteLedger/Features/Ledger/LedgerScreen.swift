@@ -90,7 +90,7 @@ struct LedgerScreen: View {
             if !q.isEmpty {
                 let catName = CategoryCatalog.byId(tx.categoryId, custom: preferences.customCategories).name.lowercased()
                 let tagsText = tx.tags.joined(separator: " ")
-                let hay = "\(tx.merchant) \(tx.merchantNote) \(tx.counterparty) \(tx.paymentMethod) \(catName) \(tagsText)".lowercased()
+                let hay = "\(tx.merchant) \(tx.merchantName) \(tx.transactionContent) \(tx.fundingSource) \(tx.merchantNote) \(tx.counterparty) \(tx.paymentMethod) \(catName) \(tagsText)".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true
@@ -202,7 +202,7 @@ struct LedgerScreen: View {
         .navigationTitle("明细")
         .navigationBarTitleDisplayMode(.large)
         .scrollDismissesKeyboard(.immediately)
-        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索对象、备注、分类或标签")
+        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索商家、交易内容、资金来源等")
         .searchFocused($searchFocused)
         .toolbar {
             ToolbarItemGroup(placement: .topBarLeading) {

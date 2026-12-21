@@ -52,7 +52,8 @@ struct ParsedBillRecord: Sendable {
     let amountCents: Int64
     let rawCategory: String
     let rawMerchant: String
-    let cleanedTitle: String
+    let transactionContent: String
+    let tags: [String]
     let note: String
     let rawPaymentMethod: String
     let transactionId: String?
@@ -80,6 +81,9 @@ struct ImportedBillDraft: Identifiable, Sendable {
     var amountCents: Int64
     var categoryId: String
     var paymentMethod: String
+    var fundingSource: String
+    var transactionContent: String
+    var tags: [String]
     let rawPaymentMethod: String
     var title: String
     let merchantGroupKey: String
@@ -104,13 +108,6 @@ struct ImportedBillDraft: Identifiable, Sendable {
         return !categoryMatchedByRule || categoryId == "other" || isRefund
     }
 
-    var merchantNoteForSaving: String {
-        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanTitle.isEmpty { return cleanNote }
-        if cleanNote.isEmpty || cleanNote == cleanTitle { return cleanTitle }
-        return "\(cleanTitle) · \(cleanNote)"
-    }
 }
 
 enum BillImportFilter: String, CaseIterable, Identifiable, Sendable {

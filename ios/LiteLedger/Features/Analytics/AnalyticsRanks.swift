@@ -9,7 +9,7 @@ struct AnalyticsRanks: View {
     let show: (String, [TransactionSnapshot]) -> Void
     let select: (TransactionSnapshot) -> Void
 
-    private enum Mode: Hashable { case categories, merchants, largest }
+    private enum Mode: Hashable { case categories, merchants, payments, largest }
     @State private var mode = Mode.categories
     private var hidden: Bool { preferences.privacyBlurEnabled }
 
@@ -18,7 +18,8 @@ struct AnalyticsRanks: View {
             if !hidden {
                 Picker("分析方式", selection: $mode) {
                     Text("分类").tag(Mode.categories)
-                    Text("商户").tag(Mode.merchants)
+                    Text("商家").tag(Mode.merchants)
+                    Text("支付").tag(Mode.payments)
                     Text("大额").tag(Mode.largest)
                 }
                 .pickerStyle(.segmented)
@@ -28,6 +29,7 @@ struct AnalyticsRanks: View {
             switch hidden ? Mode.categories : mode {
             case .categories: categories
             case .merchants: merchants
+            case .payments: payments
             case .largest: largest
             }
         } header: {
@@ -38,7 +40,8 @@ struct AnalyticsRanks: View {
     private var sectionTitle: String {
         switch hidden ? Mode.categories : mode {
         case .categories: return "分类排行"
-        case .merchants: return "商户排行"
+        case .merchants: return "商家排行"
+        case .payments: return "按支付方式与资金来源汇总"
         case .largest: return "大额流水"
         }
     }
@@ -126,6 +129,35 @@ struct AnalyticsRanks: View {
         }
     }
 
+    @State private var bySource = false
+
+    private var payments: some View {
+        let records = data.periodTransactions.filter { $0.type == type }
+        let groups = Dictionary(grouping: records) { bySource ? $0.fundingSource : $0.paymentMethod }
+        let totals = groups.mapValues { $0.reduce(Int64.zero) { $0 + $1.amountCents } }
+        return Group {
+            Picker("汇总维度", selection: $bySource) {
+                Text("支付方式").tag(false)
+                Text("资金来源").tag(true)
+            }
+            if type == .expense {
+                Text("按支出金额排序，未扣除退款").font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(totals.keys.sorted { totals[$0, default: 0] > totals[$1, default: 0] }, id: \.self) { key in
+                let name = key.isEmpty ? "未填写" : key
+                Button {
+                    show(name, groups[key] ?? [])
+                } label: {
+                    LabeledContent(name) {
+                        Text(Formatters.formatYuan(cents: totals[key, default: 0]))
+                            .monospacedDigit().foregroundStyle(.primary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     @ViewBuilder private var merchants: some View {
         if data.topMerchants.isEmpty {
             Text("该周期暂无商户记录")
@@ -140,7 +172,7 @@ struct AnalyticsRanks: View {
         ForEach(data.topMerchants) { merchant in
             Button {
                 show(merchant.merchantName, data.periodTransactions.filter {
-                    $0.type == type && $0.merchantNote.trimmingCharacters(in: .whitespacesAndNewlines) == merchant.merchantName
+                    $0.type == type && $0.merchantName == merchant.merchantName
                 })
             } label: {
                 HStack(spacing: 10) {

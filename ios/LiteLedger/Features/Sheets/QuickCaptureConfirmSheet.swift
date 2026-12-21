@@ -5,6 +5,7 @@ struct QuickCaptureConfirmSheet: View {
     private enum Field: Hashable {
         case amount
         case merchant
+        case content
         case remark
     }
 
@@ -44,6 +45,9 @@ struct QuickCaptureConfirmSheet: View {
         let merchant: String
         let categoryId: String
         let paymentMethod: String
+        let fundingSource: String
+        let transactionContent: String
+        let tags: [String]
         let remark: String
         let transactionDate: Date?
     }
@@ -67,6 +71,9 @@ struct QuickCaptureConfirmSheet: View {
             merchant: draft.merchant.trimmingCharacters(in: .whitespacesAndNewlines),
             categoryId: draft.categoryId,
             paymentMethod: draft.paymentMethod,
+            fundingSource: draft.fundingSource,
+            transactionContent: draft.transactionContent,
+            tags: draft.tags,
             remark: draft.remark.trimmingCharacters(in: .whitespacesAndNewlines),
             transactionDate: draft.transactionDate
         )
@@ -147,7 +154,7 @@ struct QuickCaptureConfirmSheet: View {
                     bottomActionBar(draft: draft)
                 }
             }
-            .ledgerKeyboard($focusedField, order: [.amount, .merchant, .remark])
+            .ledgerKeyboard($focusedField, order: [.amount, .merchant, .content, .remark])
             .interactiveDismissDisabled(hasUserEdits)
             .confirmationDialog("放弃本次修改？", isPresented: $confirmDiscardAlert, titleVisibility: .visible) {
                 Button("放弃并关闭", role: .destructive) {
@@ -368,6 +375,16 @@ struct QuickCaptureConfirmSheet: View {
                         .foregroundStyle(financeColors.budgetWarning)
                 }
             }
+            HStack(spacing: 10) {
+                Image(systemName: "text.alignleft").foregroundStyle(.secondary).frame(width: 22)
+                TextField("交易内容", text: Binding(
+                    get: { draft?.transactionContent ?? "" },
+                    set: { draft?.transactionContent = $0 }
+                ), axis: .vertical)
+                .focused($focusedField, equals: .content)
+                .font(.subheadline)
+                .lineLimit(1...3)
+            }
         }
         .padding(16)
         .background {
@@ -458,7 +475,7 @@ struct QuickCaptureConfirmSheet: View {
                         set: { draft?.paymentMethod = $0 }
                     )) {
                         Text("不填").tag("")
-                        ForEach(preferences.paymentMethods, id: \.self) { method in
+                        ForEach((preferences.paymentMethods + [currentDraft.paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { method in
                             Text(method).tag(method)
                         }
                     }
@@ -484,6 +501,12 @@ struct QuickCaptureConfirmSheet: View {
                 .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            FundingSourceField(selection: Binding(
+                get: { draft?.fundingSource ?? "" },
+                set: { draft?.fundingSource = $0 }
+            ), sources: preferences.fundingSources)
+            .font(.subheadline)
         }
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -523,6 +546,25 @@ struct QuickCaptureConfirmSheet: View {
             )
             .focused($focusedField, equals: .remark)
             .font(.subheadline)
+
+            if currentDraft.type != .lend && currentDraft.type != .borrow && !preferences.billTags.isEmpty {
+                Menu {
+                    ForEach(preferences.billTags, id: \.name) { tag in
+                        Toggle(tag.name, isOn: Binding(
+                            get: { draft?.tags.contains(tag.name) == true },
+                            set: { selected in
+                                draft?.tags.removeAll { $0 == tag.name }
+                                if selected { draft?.tags.append(tag.name) }
+                            }
+                        ))
+                    }
+                } label: {
+                    Label(currentDraft.tags.isEmpty ? "标签" : "\(currentDraft.tags.count) 个标签", systemImage: "tag")
+                        .font(.subheadline)
+                        .fixedSize()
+                }
+                .menuActionDismissBehavior(.disabled)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -856,6 +898,9 @@ struct QuickCaptureConfirmSheet: View {
                 merchant: initial.merchant.trimmingCharacters(in: .whitespacesAndNewlines),
                 categoryId: initial.categoryId,
                 paymentMethod: initial.paymentMethod,
+                fundingSource: initial.fundingSource,
+                transactionContent: initial.transactionContent,
+                tags: initial.tags,
                 remark: initial.remark.trimmingCharacters(in: .whitespacesAndNewlines),
                 transactionDate: initial.transactionDate
             )
@@ -896,7 +941,7 @@ struct QuickCaptureConfirmSheet: View {
                 let matched = MerchantCategoryMatcher.resolve(
                     type: newType,
                     merchant: current.merchant,
-                    contextText: current.remark,
+                    contextText: "\(current.transactionContent) \(current.remark)",
                     userRules: preferences.merchantCategoryRules,
                     existingTransactions: ledgerStore.transactions,
                     customCategories: preferences.customCategories
