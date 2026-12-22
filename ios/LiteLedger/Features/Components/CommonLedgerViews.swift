@@ -285,34 +285,30 @@ struct TransactionRowView: View {
 }
 
 /// 导航栏中的其他记账方式
-struct QuickRecordToolbarMenu: ToolbarContent {
+struct QuickRecordToolbarMenu: View {
     let onImportBills: () -> Void
     let onOpenTemplates: () -> Void
     let onRecordLoan: () -> Void
     let onOpenRecurring: () -> Void
+    let onFilter: () -> Void
+    let hasFilters: Bool
+    let hidden: Bool
+    let togglePrivacy: () -> Void
 
-    var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu {
-                Button(action: onImportBills) {
-                    Label("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down")
-                }
-                Button(action: onOpenTemplates) {
-                    Label("高频模板快记", systemImage: "bolt.fill")
-                }
-                Button(action: onRecordLoan) {
-                    Label("记借还往来", systemImage: "arrow.left.arrow.right")
-                }
-                Divider()
-                Button(action: onOpenRecurring) {
-                    Label("周期账单管理", systemImage: "calendar.badge.clock")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body)
-            }
-            .accessibilityLabel("更多记账方式")
+    var body: some View {
+        Menu {
+            Button("高级筛选", systemImage: "line.3.horizontal.decrease.circle", action: onFilter)
+            Button(hidden ? "显示金额" : "隐藏金额", systemImage: hidden ? "eye.slash" : "eye", action: togglePrivacy)
+            Divider()
+            Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: onImportBills)
+            Button("高频模板快记", systemImage: "bolt.fill", action: onOpenTemplates)
+            Button("记借还往来", systemImage: "arrow.left.arrow.right", action: onRecordLoan)
+            Button("周期账单管理", systemImage: "calendar.badge.clock", action: onOpenRecurring)
+        } label: {
+            Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "ellipsis")
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .accessibilityLabel("筛选与更多操作")
     }
 }
 

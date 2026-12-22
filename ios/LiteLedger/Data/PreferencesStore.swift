@@ -2,10 +2,16 @@ import Foundation
 import Observation
 import SwiftUI
 
+enum QuickEntryPosition: String, CaseIterable, Sendable {
+    case bottom, top
+}
+
 @MainActor
 @Observable
 final class PreferencesStore {
     private enum Keys {
+        static let quickEntryPosition = "pref_quick_entry_position"
+        static let collapseNavigationOnScroll = "pref_collapse_navigation_on_scroll"
         static let recurringAutoPost = "pref_recurring_auto_post"
         static let privacyBlur = "pref_privacy_blur"
         static let lastExpenseCategory = "pref_last_expense_category"
@@ -24,6 +30,14 @@ final class PreferencesStore {
     }
 
     private let defaults: UserDefaults
+
+    var quickEntryPosition: QuickEntryPosition {
+        didSet { defaults.set(quickEntryPosition.rawValue, forKey: Keys.quickEntryPosition) }
+    }
+
+    var collapseNavigationOnScroll: Bool {
+        didSet { defaults.set(collapseNavigationOnScroll, forKey: Keys.collapseNavigationOnScroll) }
+    }
 
     var recurringAutoPost: Bool {
         didSet { defaults.set(recurringAutoPost, forKey: Keys.recurringAutoPost) }
@@ -98,6 +112,8 @@ final class PreferencesStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        quickEntryPosition = QuickEntryPosition(rawValue: defaults.string(forKey: Keys.quickEntryPosition) ?? "") ?? .bottom
+        collapseNavigationOnScroll = defaults.object(forKey: Keys.collapseNavigationOnScroll) as? Bool ?? true
         self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
         self.privacyBlurEnabled = defaults.bool(forKey: Keys.privacyBlur)
 

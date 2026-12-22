@@ -84,47 +84,106 @@ struct SummaryBackground: View {
     }
 }
 
-struct PeriodNavigator: View {
+/// 主页固定工具栏。只有内容区随搜索和统计周期改变，记账按钮始终占用独立宽度。
+private struct AdaptiveHeader<Controls: View>: ViewModifier {
+    @Environment(\.quickEntryActions) private var actions
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let controls: () -> Controls
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 4) {
+                    controls()
+                    if let actions, actions.position == .top {
+                        QuickEntryBar(actions: actions).transition(.opacity)
+                    }
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .padding(.horizontal, 10)
+                .background {
+                    if opaque { Color(.systemGroupedBackground) } else { Rectangle().fill(.bar) }
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: actions?.position)
+            }
+    }
+}
+
+extension View {
+    func adaptiveHeader<Controls: View>(@ViewBuilder _ controls: @escaping () -> Controls) -> some View {
+        modifier(AdaptiveHeader(controls: controls))
+    }
+
+    /// 分开使用进入和退出阈值，避免在同一条边界反复触发过渡。
+    func trackSummary(_ compact: Binding<Bool>) -> some View {
+        onScrollVisibilityChange(threshold: 0.22) { visible in
+            if !visible { compact.wrappedValue = true }
+        }
+        .onScrollVisibilityChange(threshold: 0.55) { visible in
+            if visible { compact.wrappedValue = false }
+        }
+    }
+}
+
+struct PeriodSummary {
+    let label: String
+    let cents: Int64
+    let hidden: Bool
+}
+
+struct PeriodHeading: View {
     let title: String
-    let atPresent: Bool
-    var canAdvance = true
-    let step: (Int) -> Void
-    let reset: () -> Void
+    let shortTitle: String
+    let summary: PeriodSummary?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button { step(-1) } label: {
-                Image(systemName: "chevron.backward").frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("上一期")
-            Spacer(minLength: 0)
-            if atPresent {
-                Text(title).multilineTextAlignment(.center)
-            } else {
-                Button(action: reset) {
-                    HStack(spacing: 6) {
-                        Text(title)
-                        Image(systemName: "arrow.uturn.backward.circle").imageScale(.small)
+        Group {
+            if let summary {
+                let amount = Formatters.formatCompactYuan(cents: summary.cents, privacyBlur: summary.hidden)
+                VStack(spacing: 1) {
+                    Text(summary.label).font(.caption2).foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        Text(amount).fixedSize()
+                        if !summary.hidden {
+                            Text("¥" + (Double(summary.cents) / 100).formatted(.number.notation(.compactName).precision(.significantDigits(1...4))))
+                        }
                     }
-                    .frame(minHeight: 44)
+                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                    .monospacedDigit()
                 }
-                .accessibilityLabel("\(title)，回到当前周期")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title)，\(summary.label)，\(amount)")
+            } else {
+                HStack(spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize()
+                        Text(shortTitle)
+                    }
+                    .font(.headline)
+                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.tint)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
             }
-            Spacer(minLength: 0)
-            Button { step(1) } label: {
-                Image(systemName: "chevron.forward").frame(width: 44, height: 44)
-            }
-            .disabled(!canAdvance)
-            .accessibilityLabel("下一期")
         }
-        .font(.headline)
-        .buttonStyle(.borderless)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: summary != nil)
     }
 }
 
 struct MonthNavigator: View {
     @Binding var year: Int
     @Binding var month: Int
+    var summary: PeriodSummary? = nil
     @State private var showPicker = false
     @State private var pickerYear = 0
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -134,16 +193,8 @@ struct MonthNavigator: View {
             pickerYear = year
             showPicker = true
         } label: {
-            HStack(spacing: 6) {
-                Text(Formatters.formatMonthTitle(year: year, month: month))
-                    .foregroundStyle(.primary)
-                Image(systemName: "chevron.down")
-                    .font(.caption.bold())
-                    .foregroundStyle(.tint)
-            }
-            .font(.headline)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            PeriodHeading(title: Formatters.formatMonthTitle(year: year, month: month),
+                          shortTitle: "\(String(year))/\(month)", summary: summary)
         }
         .buttonStyle(.plain)
         .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { gesture in

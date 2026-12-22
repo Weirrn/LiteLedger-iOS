@@ -226,6 +226,7 @@ struct QuickCaptureSettingsView: View {
         .listStyle(.insetGrouped)
         .observeBottomBarScroll(for: .settings)
         .toolbar(.hidden, for: .tabBar)
+        .toolbar(.visible, for: .navigationBar)
         .navigationTitle("快捷记账")
         .navigationBarTitleDisplayMode(.inline)
         .overlay(alignment: .bottom) {

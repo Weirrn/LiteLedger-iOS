@@ -13,10 +13,12 @@ struct AnalyticsScreen: View {
     let preferences: PreferencesStore
     let onSelectTransaction: (TransactionSnapshot) -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.ledgerAccent) private var accent
     @Environment(\.financeColors) private var colors
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("analytics.showCumulative") private var cumulative = false
+    @State private var compact = false
     @State private var period: AnalyticsPeriod = .month
     @State private var type: TransactionType = .expense
     @State private var offset: Int
@@ -69,7 +71,7 @@ struct AnalyticsScreen: View {
             }
 
             Section {
-                heroSummaryCard(data)
+                heroSummaryCard(data).trackSummary($compact)
             }
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
 
@@ -102,8 +104,15 @@ struct AnalyticsScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .observeBottomBarScroll(for: .analytics)
-        .navigationTitle(monthOnly ? "月统计" : "统计")
-        .navigationBarTitleDisplayMode(monthOnly ? .inline : .large)
+        .adaptiveHeader {
+            if monthOnly {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+                }.accessibilityLabel("返回年度统计")
+            }
+            periodMenu(data)
+            privacyButton
+        }
         .navigationDestination(item: $monthDate) { date in
             AnalyticsScreen(
                 ledgerStore: ledgerStore,
@@ -145,6 +154,43 @@ struct AnalyticsScreen: View {
         Formatters.formatYuan(cents: cents, privacyBlur: hidden)
     }
 
+    private func periodMenu(_ data: AnalyticsSnapshot) -> some View {
+        let annual = period == .year
+        let summary = PeriodSummary(label: annual ? "年度结余" : metric,
+                                    cents: annual ? data.incomeCents - data.netExpenseCents : data.totalDisplayCents,
+                                    hidden: hidden)
+        let title = data.periodTitle
+        let short = title.split(separator: "(").last.map { String($0).replacingOccurrences(of: ")", with: "") } ?? title
+        return Menu {
+            Section(title) {
+                Button("上一\(period.label)", systemImage: "chevron.backward") { offset -= 1 }
+                Button("下一\(period.label)", systemImage: "chevron.forward") { offset += 1 }
+                    .disabled(offset >= 0)
+                Button("回到当前周期", systemImage: "arrow.uturn.backward") { offset = 0 }
+                    .disabled(offset == 0)
+            }
+            if !monthOnly {
+                Picker("统计周期", selection: Binding(get: { period }, set: {
+                    period = $0
+                    offset = 0
+                })) {
+                    ForEach(AnalyticsPeriod.allCases) { item in Text(item.label).tag(item) }
+                }
+            }
+            Picker("分析维度", selection: $type) {
+                Text("净支出").tag(TransactionType.expense)
+                Text("收入").tag(TransactionType.income)
+            }
+        } label: {
+            PeriodHeading(title: title, shortTitle: short, summary: compact ? summary : nil)
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { gesture in
+            let delta = gesture.translation
+            guard abs(delta.width) > abs(delta.height) * 2 else { return }
+            offset = min(0, offset + (delta.width < 0 ? 1 : -1))
+        })
+    }
+
     private var privacyButton: some View {
         Button {
             preferences.privacyBlurEnabled.toggle()
@@ -167,17 +213,6 @@ struct AnalyticsScreen: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                PeriodNavigator(
-                    title: data.periodTitle,
-                    atPresent: offset == 0,
-                    canAdvance: offset < 0,
-                    step: { offset = min(0, offset + $0) },
-                    reset: { offset = 0 }
-                )
-                privacyButton
-            }
-
             VStack(alignment: .leading, spacing: 5) {
                 if annual {
                     Text("年度结余")

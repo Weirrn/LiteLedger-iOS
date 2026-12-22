@@ -94,3 +94,75 @@ final class LedgerUndoTests: XCTestCase {
         }
     }
 }
+
+final class AdaptiveNavigationTests: XCTestCase {
+    @MainActor
+    func testNavigationPreferencesUpgradeAndReload() async throws {
+        let suite = "NavigationTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PreferencesStore(defaults: defaults)
+        XCTAssertEqual(store.quickEntryPosition, .bottom)
+        XCTAssertTrue(store.collapseNavigationOnScroll)
+        store.privacyBlurEnabled = true
+        for position in QuickEntryPosition.allCases {
+            store.quickEntryPosition = position
+            for collapse in [false, true] {
+                store.collapseNavigationOnScroll = collapse
+                let restored = PreferencesStore(defaults: defaults)
+                XCTAssertEqual(restored.quickEntryPosition, position)
+                XCTAssertEqual(restored.collapseNavigationOnScroll, collapse)
+                XCTAssertTrue(restored.privacyBlurEnabled)
+            }
+        }
+    }
+
+    @MainActor
+    func testScrollFiltersShortContentInactiveTabsAndKeyboard() async {
+        let controller = BottomBarScrollController()
+        func scroll(_ y: CGFloat, limit: CGFloat = 600, tab: AppTab = .ledger) {
+            controller.handleScroll(tab: tab, activeTab: .ledger, metrics: .init(offsetY: y, maxOffsetY: limit))
+        }
+        scroll(0)
+        scroll(60, limit: 60)
+        scroll(0)
+        scroll(200, tab: .settings)
+        scroll(26)
+        scroll(32)
+        XCTAssertFalse(controller.isCollapsed)
+        scroll(42)
+        XCTAssertTrue(controller.isCollapsed)
+        controller.setAutomaticCollapse(false)
+        scroll(0)
+        scroll(180)
+        XCTAssertFalse(controller.isCollapsed)
+        controller.setAutomaticCollapse(true)
+        controller.isHiddenForKeyboard = true
+        scroll(0)
+        scroll(160)
+        XCTAssertFalse(controller.isCollapsed)
+        controller.onTabChanged(to: .ledger)
+        scroll(90)
+        scroll(140)
+        XCTAssertTrue(controller.isCollapsed)
+        scroll(0)
+        XCTAssertFalse(controller.isCollapsed)
+        scroll(40, limit: 40)
+        XCTAssertFalse(controller.isCollapsed)
+    }
+
+    @MainActor
+    func testNavigationRestoresOnTapAndTabChange() async {
+        let controller = BottomBarScrollController()
+        for y in [0, 55] {
+            controller.handleScroll(tab: .ledger, activeTab: .ledger, metrics: .init(offsetY: CGFloat(y), maxOffsetY: 500))
+        }
+        XCTAssertTrue(controller.isCollapsed)
+        controller.expand()
+        XCTAssertFalse(controller.isCollapsed)
+        controller.handleScroll(tab: .ledger, activeTab: .ledger, metrics: .init(offsetY: 115, maxOffsetY: 500))
+        XCTAssertTrue(controller.isCollapsed)
+        controller.onTabChanged(to: .settings)
+        XCTAssertFalse(controller.isCollapsed)
+    }
+}

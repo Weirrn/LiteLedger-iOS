@@ -15,6 +15,7 @@ struct BudgetAndLoansScreen: View {
     let onOpenNewLoan: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var compact = false
     @State private var showAllCategories = false
     @State private var showForecast = false
     @State private var editingBudgetItem: CategoryBudgetProgress?
@@ -72,8 +73,9 @@ struct BudgetAndLoansScreen: View {
     }
 
     var body: some View {
+        let totals = monthSummary
         List {
-            budgetSections
+            budgetSections(totals)
             Section {
                 Button {
                     subTab = .loans
@@ -93,8 +95,18 @@ struct BudgetAndLoansScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(16)
         .observeBottomBarScroll(for: .budget)
-        .navigationTitle("预算")
-        .navigationBarTitleDisplayMode(.large)
+        .adaptiveHeader {
+            MonthNavigator(year: $selectedYear, month: $selectedMonth,
+                           summary: compact ? budgetHeading(totals) : nil)
+            Button {
+                preferences.privacyBlurEnabled.toggle()
+                ledgerStore.syncWidgetSnapshot()
+            } label: {
+                Image(systemName: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额")
+        }
         .onChange(of: monthKey) {
             showAllCategories = false
             showForecast = false
@@ -107,6 +119,7 @@ struct BudgetAndLoansScreen: View {
                 .listStyle(.insetGrouped)
                 .observeBottomBarScroll(for: .budget)
                 .toolbar(.hidden, for: .tabBar)
+                .toolbar(.visible, for: .navigationBar)
                 .navigationTitle("借还往来")
                 .sheet(item: $repayingLoan) { loan in
                     LoanRepaymentSheet(
@@ -201,10 +214,18 @@ struct BudgetAndLoansScreen: View {
 
     // MARK: - 预算区域
 
+    private func budgetHeading(_ totals: MonthSummaryMetrics) -> PeriodSummary {
+        let hidden = preferences.privacyBlurEnabled
+        guard let remaining = totals.budgetRemainingCents else {
+            return PeriodSummary(label: "净支出", cents: totals.netExpenseCents, hidden: hidden)
+        }
+        return PeriodSummary(label: hidden ? "剩余预算" : remainingTitle(remaining),
+                             cents: abs(remaining), hidden: hidden)
+    }
+
     @ViewBuilder
-    private var budgetSections: some View {
+    private func budgetSections(_ summary: MonthSummaryMetrics) -> some View {
         let insights = self.insights
-        let summary = self.monthSummary
         let progressItems = self.progressItems
         let totalItem = progressItems.first
         let categoryItems = Array(progressItems.dropFirst())
@@ -253,6 +274,7 @@ struct BudgetAndLoansScreen: View {
                     insights: insights,
                     hasPreviousMonthBudgets: !prevMonthBudgets.isEmpty
                 )
+                .trackSummary($compact)
             }
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
         }
@@ -314,22 +336,17 @@ struct BudgetAndLoansScreen: View {
             : AnyLayout(HStackLayout(spacing: 12))
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                MonthNavigator(year: $selectedYear, month: $selectedMonth)
-                Spacer()
-                if totalItem.isConfigured {
-                    Button("调整") { editingBudgetItem = totalItem }
-                        .buttonStyle(.borderless)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("调整月度总预算")
-                }
-            }
-
             if totalItem.isConfigured {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(hidden ? "剩余预算" : remainingTitle(remaining))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text(hidden ? "剩余预算" : remainingTitle(remaining))
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("调整") { editingBudgetItem = totalItem }
+                            .buttonStyle(.borderless)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("调整月度总预算")
+                    }
                     HeroAmountText(
                         cents: abs(remaining),
                         privacyBlur: hidden,

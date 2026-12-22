@@ -15,6 +15,14 @@ final class BottomBarScrollController {
     var isCollapsed: Bool = false
     var isHiddenForKeyboard: Bool = false
 
+    private var automaticCollapse = true
+
+    func setAutomaticCollapse(_ enabled: Bool) {
+        automaticCollapse = enabled
+        lastOffsets.removeAll()
+        expand()
+    }
+
     private var lastOffsets: [AppTab: CGFloat] = [:]
     private var accumulatedDeltas: [AppTab: CGFloat] = [:]
     private var lastToggleDate: Date = .distantPast
@@ -26,7 +34,12 @@ final class BottomBarScrollController {
     private let toggleCooldown: TimeInterval = 0.22
 
     func handleScroll(tab: AppTab, activeTab: AppTab, metrics: BottomBarScrollMetrics) {
-        guard tab == activeTab else { return }
+        guard tab == activeTab, automaticCollapse, !isHiddenForKeyboard else { return }
+        guard metrics.maxOffsetY > collapseThreshold + bottomLockZone else {
+            lastOffsets[tab] = nil
+            expand()
+            return
+        }
 
         guard let previousY = lastOffsets[tab] else {
             lastOffsets[tab] = metrics.offsetY
@@ -47,7 +60,7 @@ final class BottomBarScrollController {
         }
 
         // 触底弹性区：锁定状态，防止反弹抖动
-        if metrics.maxOffsetY > 40 && metrics.offsetY >= metrics.maxOffsetY - bottomLockZone {
+        if previousY >= metrics.maxOffsetY - bottomLockZone && metrics.offsetY >= metrics.maxOffsetY - bottomLockZone {
             accumulatedDeltas[tab] = 0
             return
         }
@@ -69,13 +82,15 @@ final class BottomBarScrollController {
     }
 
     func onTabChanged(to tab: AppTab) {
-        accumulatedDeltas[tab] = 0
-        setCollapsed(false, force: true)
+        isHiddenForKeyboard = false
+        lastOffsets[tab] = nil
+        expand()
     }
 
     func expand() {
         accumulatedDeltas.removeAll()
         setCollapsed(false, force: true)
+        lastToggleDate = .distantPast
     }
 
     private func setCollapsed(_ next: Bool, force: Bool) {
@@ -92,27 +107,87 @@ final class BottomBarScrollController {
 /// 底部导航条环境注入，便于各页面统一上报滚动与键盘避让状态
 extension EnvironmentValues {
     @Entry var bottomBarController: BottomBarScrollController? = nil
+    @Entry var quickEntryActions: QuickEntryActions? = nil
     @Entry var activeAppTab: AppTab = .ledger
 }
 
-/// 左侧可收缩 Liquid Glass 导航胶囊 + 右侧常驻识图/手动记账双按钮
+struct QuickEntryActions: Sendable {
+    let position: QuickEntryPosition
+    let record: @MainActor @Sendable () -> Void
+    let photo: @MainActor @Sendable () -> Void
+    let camera: @MainActor @Sendable () -> Void
+    let scan: @MainActor @Sendable () -> Void
+    let templates: @MainActor @Sendable () -> Void
+    let loan: @MainActor @Sendable () -> Void
+    let importBills: @MainActor @Sendable () -> Void
+}
+
+struct QuickEntryBar: View {
+    let actions: QuickEntryActions
+    @Environment(\.ledgerAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @State private var feedback = false
+
+    var body: some View {
+        let side: CGFloat = actions.position == .top ? 44 : 50
+        HStack(spacing: 0) {
+            Button {
+                feedback.toggle()
+                actions.photo()
+            } label: {
+                Image(systemName: "photo.on.rectangle")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: side, height: side).contentShape(Rectangle())
+            }
+            .accessibilityLabel("识图记账")
+            .accessibilityHint("轻点选择支付截图，长按打开更多识图方式")
+            .contextMenu {
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("拍照识别", systemImage: "camera", action: actions.camera)
+                }
+                Button("打开识图页面", systemImage: "doc.text.viewfinder", action: actions.scan)
+            }
+            Button {
+                feedback.toggle()
+                actions.record()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 21, weight: .bold))
+                    .frame(width: side, height: side).contentShape(Rectangle())
+            }
+            .accessibilityLabel("手动记账")
+            .accessibilityHint("长按打开快捷记账菜单")
+            .contextMenu {
+                Button("高频模板快记", systemImage: "bolt.fill", action: actions.templates)
+                Button("记借还往来", systemImage: "arrow.left.arrow.right", action: actions.loan)
+                Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: actions.importBills)
+            }
+        }
+        .fixedSize()
+        .buttonStyle(.plain)
+        .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+        .overlay { Rectangle().fill(.primary.opacity(0.24)).frame(width: 1, height: 20).allowsHitTesting(false) }
+        .background {
+            if #available(iOS 26.0, *), !opaque {
+                Capsule().fill(accent).glassEffect(.regular.tint(accent).interactive(), in: Capsule())
+            } else {
+                Capsule().fill(accent.gradient)
+            }
+        }
+        .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75).allowsHitTesting(false) }
+        .shadow(color: accent.opacity(0.23), radius: 7, y: 3)
+        .sensoryFeedback(.selection, trigger: feedback)
+    }
+}
+
 struct FloatingLedgerBottomBar: View {
     /// 列表底部预留滚动余量，保证末行内容可完整滚动至底部控件上方
     static let contentBottomClearance: CGFloat = 86
-    /// Undo Toast 距底部的额外偏移，避免遮挡底部导航与双记账按钮
-    static let toastBottomOffset: CGFloat = 72
 
     @Binding var selectedTab: AppTab
     let controller: BottomBarScrollController
-    let primaryButtonFill: Color
-    let onQuickRecord: () -> Void
-    let onQuickScanPhoto: () -> Void
-    let onQuickScanCamera: () -> Void
-    let onOpenScanSheet: () -> Void
-    let onOpenTemplates: () -> Void
-    let onOpenLoanRecord: () -> Void
-    let onOpenImportBills: () -> Void
-
+    @Environment(\.quickEntryActions) private var actions
     @Environment(\.ledgerAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -124,27 +199,28 @@ struct FloatingLedgerBottomBar: View {
         reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
     }
 
-    private var canUseCamera: Bool {
-        UIImagePickerController.isSourceTypeAvailable(.camera)
-    }
-
     var body: some View {
         dockContainer {
-            HStack(alignment: .center, spacing: 10) {
-                leftNavigationCapsule
-                    .animation(dockAnimation, value: controller.isCollapsed)
-                    .animation(dockAnimation, value: selectedTab)
-
-                Spacer(minLength: 0)
-
-                rightActionDock
-                    .fixedSize()
+            HStack(spacing: 8) {
+                if !controller.isHiddenForKeyboard {
+                    leftNavigationCapsule
+                        .animation(dockAnimation, value: controller.isCollapsed)
+                        .animation(dockAnimation, value: selectedTab)
+                }
+                if controller.isCollapsed || controller.isHiddenForKeyboard {
+                    Spacer(minLength: 0)
+                }
+                if let actions, actions.position == .bottom {
+                    QuickEntryBar(actions: actions)
+                        .transition(.opacity)
+                }
             }
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .animation(dockAnimation, value: controller.isCollapsed)
+            .animation(dockAnimation, value: actions?.position)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 10)
         .padding(.bottom, 6)
-        .opacity(controller.isHiddenForKeyboard ? 0 : 1)
-        .allowsHitTesting(!controller.isHiddenForKeyboard)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controller.isHiddenForKeyboard)
     }
 
@@ -175,7 +251,7 @@ struct FloatingLedgerBottomBar: View {
                 }
                 .padding(.horizontal, 4)
                 .padding(.vertical, 4)
-                .frame(maxWidth: 276, minHeight: 54)
+                .frame(maxWidth: .infinity, minHeight: 54)
                 .dockGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
             }
@@ -187,7 +263,6 @@ struct FloatingLedgerBottomBar: View {
         return Button {
             guard selectedTab != tab else { return }
             selectedTab = tab
-            controller.onTabChanged(to: tab)
         } label: {
             VStack(spacing: dynamicTypeSize.isAccessibilitySize ? 0 : 2) {
                 Image(systemName: tab.systemImage)
@@ -201,7 +276,7 @@ struct FloatingLedgerBottomBar: View {
                 }
             }
             .foregroundStyle(isSelected ? accent : .secondary)
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 46)
             .background {
                 if isSelected {
                     Capsule()
@@ -217,57 +292,6 @@ struct FloatingLedgerBottomBar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    // MARK: - 右侧常驻双记账操作区域（坐标固定，不随左侧收缩变化）
-
-    private var rightActionDock: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Button(action: onQuickScanPhoto) {
-                Image(systemName: "photo.on.rectangle")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .dockGlassSurface(shape: Circle(), opaque: opaque, interactive: true)
-            .accessibilityLabel("识图记账")
-            .accessibilityHint("轻点选择支付截图，长按打开更多识图方式")
-            .contextMenu {
-                if canUseCamera {
-                    Button("拍照识别", systemImage: "camera", action: onQuickScanCamera)
-                }
-                Button("打开识图页面", systemImage: "doc.text.viewfinder", action: onOpenScanSheet)
-            }
-
-            Button(action: onQuickRecord) {
-                Image(systemName: "plus")
-                    .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 50, height: 50)
-                    .background(primaryButtonFill.gradient, in: Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(.white.opacity(colorScheme == .dark ? 0.22 : 0.30), lineWidth: 0.75)
-                    }
-                    .shadow(
-                        color: primaryButtonFill.opacity(colorScheme == .dark ? 0.36 : 0.32),
-                        radius: 10,
-                        y: 4
-                    )
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("记一笔")
-            .accessibilityHint("轻点手动记账，长按打开快捷记账菜单")
-            .contextMenu {
-                Button("高频模板快记", systemImage: "bolt.fill", action: onOpenTemplates)
-                Button("记借还往来", systemImage: "arrow.left.arrow.right", action: onOpenLoanRecord)
-                Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: onOpenImportBills)
-            }
-        }
-        .frame(height: 54)
     }
 
     @ViewBuilder

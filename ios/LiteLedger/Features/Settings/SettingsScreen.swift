@@ -177,15 +177,15 @@ struct SettingsScreen: View {
                 .buttonStyle(.plain)
             }
 
-            // 5. 外观与体验（主题色与深浅模式收进二级页，释放首屏空间）
-            Section("外观与体验") {
+            // 5. 外观与交互（主题色与深浅模式收进二级页，释放首屏空间）
+            Section("外观与交互") {
                 NavigationLink {
-                    AppearanceSettingsView(themeStore: themeStore)
+                    AppearanceSettingsView(themeStore: themeStore, preferences: preferences)
                 } label: {
                     SettingsActionRow(
                         icon: "paintpalette.fill",
                         iconColor: themeStore.brandSeed.lightAccent,
-                        title: "主题色与深浅模式",
+                        title: "外观与交互",
                         trailingText: "\(themeStore.brandSeed.label) · \(themeStore.appearanceMode.label)",
                         showChevron: false
                     )
@@ -305,8 +305,9 @@ struct SettingsScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .observeBottomBarScroll(for: .settings)
-        .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.large)
+        .adaptiveHeader {
+            Text("设置").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+        }
         .fileExporter(
             isPresented: $showExporter,
             document: exportDocument,
@@ -497,17 +498,43 @@ struct SettingsScreen: View {
     }
 }
 
-// MARK: - 独立二级页：外观与体验
+// MARK: - 独立二级页：外观与交互
 
 private struct AppearanceSettingsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
     let themeStore: ThemeStore
+    let preferences: PreferencesStore
+    @Environment(\.quickEntryActions) private var actions
+    @Environment(\.ledgerAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var theme = themeStore
+        @Bindable var prefs = preferences
 
         List {
+            Section("快捷记账位置") {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(QuickEntryPosition.allCases, id: \.self) { position in
+                        let selected = position == prefs.quickEntryPosition
+                        Button {
+                            prefs.quickEntryPosition = position
+                        } label: {
+                            EntryPositionPreview(position: position, selected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: prefs.quickEntryPosition)
+                .sensoryFeedback(.selection, trigger: prefs.quickEntryPosition)
+                Toggle(isOn: $prefs.collapseNavigationOnScroll) {
+                    SettingsToggleLabel(icon: "rectangle.compress.vertical", iconColor: accent,
+                                        title: "滚动时收起导航栏", subtitle: "浏览内容时自动缩小底部导航栏")
+                }
+            }
+
             Section("深浅模式") {
                 Picker("外观模式", selection: $theme.appearanceMode) {
                     ForEach(AppAppearanceMode.allCases) { mode in
@@ -569,8 +596,66 @@ private struct AppearanceSettingsView: View {
         .listStyle(.insetGrouped)
         .observeBottomBarScroll(for: .settings)
         .toolbar(.hidden, for: .tabBar)
-        .navigationTitle("外观与体验")
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let actions, actions.position == .top { QuickEntryBar(actions: actions) }
+            }
+        }
+        .navigationTitle("外观与交互")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct EntryPositionPreview: View {
+    let position: QuickEntryPosition
+    let selected: Bool
+    @Environment(\.ledgerAccent) private var accent
+
+    private var pill: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "photo")
+            Image(systemName: "plus")
+        }
+        .font(.system(size: 8, weight: .bold))
+        .foregroundStyle(Color(uiColor: .systemBackground))
+        .frame(width: 32, height: 16)
+        .background(accent, in: Capsule())
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            VStack(spacing: 9) {
+                HStack {
+                    Capsule().fill(.secondary.opacity(0.45)).frame(width: 24, height: 4)
+                    Spacer(minLength: 2)
+                    if position == .top { pill }
+                }.frame(height: 16)
+                RoundedRectangle(cornerRadius: 6).fill(accent.opacity(0.13)).frame(height: 24)
+                HStack(spacing: 4) {
+                    HStack(spacing: 0) {
+                        ForEach(AppTab.allCases) { tab in
+                            Circle().fill(tab == .ledger ? accent : Color.secondary.opacity(0.5))
+                                .frame(width: 5, height: 5).frame(maxWidth: .infinity)
+                        }
+                    }.frame(height: 16).background(.quaternary, in: Capsule())
+                    if position == .bottom { pill }
+                }
+            }
+            .padding(7)
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 11))
+            .accessibilityHidden(true)
+            Text(position == .bottom ? "底部快捷" : "顶部快捷")
+                .font(.subheadline.weight(.semibold))
+            Text(position == .bottom ? "单手操作，快速录入" : "底部简洁，集中操作")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .multilineTextAlignment(.center)
+        .padding(8).frame(maxWidth: .infinity)
+        .background(accent.opacity(selected ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? accent : Color.secondary.opacity(0.25), lineWidth: selected ? 2 : 1) }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

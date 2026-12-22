@@ -99,7 +99,6 @@ struct RootTabView: View {
                         onOpenBudgetTab: {
                             budgetSubTab = .budget
                             selectedTab = .budget
-                            bottomBarController.onTabChanged(to: .budget)
                         },
                         onCopyTransaction: { activeSheet = .record(.manual, copy: $0) },
                         onSelectTransaction: { tx, edit in
@@ -154,7 +153,6 @@ struct RootTabView: View {
                         onOpenLoans: {
                             budgetSubTab = .loans
                             selectedTab = .budget
-                            bottomBarController.onTabChanged(to: .budget)
                         },
                         onTriggerQuickCapture: { input in
                             triggerQuickCapture(input)
@@ -177,22 +175,26 @@ struct RootTabView: View {
 
                 FloatingLedgerBottomBar(
                     selectedTab: $selectedTab,
-                    controller: bottomBarController,
-                    primaryButtonFill: themeStore.brandSeed.lightAccent,
-                    onQuickRecord: { activeSheet = .record(.manual) },
-                    onQuickScanPhoto: { showQuickPhotoPicker = true },
-                    onQuickScanCamera: {
-                        activeSheet = .scanReceipt(autoOpenCamera: true)
-                    },
-                    onOpenScanSheet: {
-                        activeSheet = .scanReceipt()
-                    },
-                    onOpenTemplates: { activeSheet = .templates },
-                    onOpenLoanRecord: { activeSheet = .record(.loan) },
-                    onOpenImportBills: { activeSheet = .importBills }
+                    controller: bottomBarController
                 )
             }
             .animation(reduceMotion ? nil : .snappy, value: ledgerStore.toastMessage?.id)
+        }
+        .environment(\.quickEntryActions, QuickEntryActions(
+            position: preferencesStore.quickEntryPosition,
+            record: { activeSheet = .record(.manual) },
+            photo: { showQuickPhotoPicker = true },
+            camera: { activeSheet = .scanReceipt(autoOpenCamera: true) },
+            scan: { activeSheet = .scanReceipt() },
+            templates: { activeSheet = .templates },
+            loan: { activeSheet = .record(.loan) },
+            importBills: { activeSheet = .importBills }
+        ))
+        .onChange(of: preferencesStore.collapseNavigationOnScroll, initial: true) { _, enabled in
+            bottomBarController.setAutomaticCollapse(enabled)
+        }
+        .onChange(of: selectedTab) { _, tab in
+            bottomBarController.onTabChanged(to: tab)
         }
         .photosPicker(
             isPresented: $showQuickPhotoPicker,
@@ -448,11 +450,9 @@ struct RootTabView: View {
         case .budget:
             budgetSubTab = .budget
             selectedTab = .budget
-            bottomBarController.onTabChanged(to: .budget)
         case .loans:
             budgetSubTab = .loans
             selectedTab = .budget
-            bottomBarController.onTabChanged(to: .budget)
         case .templates:
             activeSheet = .templates
         }

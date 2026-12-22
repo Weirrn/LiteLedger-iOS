@@ -49,6 +49,8 @@ struct LedgerScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.bottomBarController) private var bottomBarController
     @State private var filter = TransactionSearchFilter()
+    @State private var searching = false
+    @State private var compact = false
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showFilterSheet = false
@@ -98,12 +100,13 @@ struct LedgerScreen: View {
     }
 
     var body: some View {
+        let totals = summary
         let filteredList = displayedTransactions
         let dayGroups = LedgerCalculator.groupByDay(transactions: filteredList)
         List {
             if !filter.isActive {
                 Section {
-                    monthHeroCard
+                    monthHeroCard(totals).trackSummary($compact)
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
             } else {
@@ -199,28 +202,66 @@ struct LedgerScreen: View {
         .onDisappear {
             bottomBarController?.isHiddenForKeyboard = false
         }
-        .navigationTitle("明细")
-        .navigationBarTitleDisplayMode(.large)
         .scrollDismissesKeyboard(.immediately)
-        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索商家、交易内容、资金来源等")
-        .searchFocused($searchFocused)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarLeading) {
-                if filter.isActive { privacyButton }
+        .adaptiveHeader {
+            if searching {
+                HStack(spacing: 6) {
+                    TextField("搜索账单", text: $filter.query)
+                        .accessibilityHint("搜索商家、交易内容、资金来源等")
+                        .focused($searchFocused)
+                        .submitLabel(.search)
+                        .onSubmit { searchFocused = false }
+                        .task { searchFocused = true }
+                    if !filter.query.isEmpty {
+                        Button { filter.query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                        }.accessibilityLabel("清空搜索")
+                    }
+                }
+                .padding(.leading, 10)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .background(.quaternary, in: Capsule())
+                .transition(.opacity)
                 Button {
                     searchFocused = false
                     showFilterSheet = true
                 } label: {
-                    Label("高级筛选", systemImage: filter.hasAdvancedConditions ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    Image(systemName: filter.hasAdvancedConditions ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel("高级筛选")
+                Button {
+                    searchFocused = false
+                    filter.query = ""
+                    searching = false
+                } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("退出搜索")
+            } else {
+                QuickRecordToolbarMenu(
+                    onImportBills: onOpenImportBills,
+                    onOpenTemplates: onOpenTemplates,
+                    onRecordLoan: onOpenLoanRecord,
+                    onOpenRecurring: onOpenRecurring,
+                    onFilter: { showFilterSheet = true },
+                    hasFilters: filter.hasAdvancedConditions,
+                    hidden: preferences.privacyBlurEnabled,
+                    togglePrivacy: togglePrivacy
+                )
+                if filter.isActive {
+                    Button("全部月份") { showFilterSheet = true }
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                } else {
+                    MonthNavigator(year: $selectedYear, month: $selectedMonth,
+                                   summary: compact ? PeriodSummary(label: "净支出", cents: totals.netExpenseCents,
+                                                                    hidden: preferences.privacyBlurEnabled) : nil)
                 }
+                Button { searching = true } label: {
+                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                }.accessibilityLabel("搜索账单")
             }
-            QuickRecordToolbarMenu(
-                onImportBills: onOpenImportBills,
-                onOpenTemplates: onOpenTemplates,
-                onRecordLoan: onOpenLoanRecord,
-                onOpenRecurring: onOpenRecurring
-            )
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: searching)
         .sheet(isPresented: $showFilterSheet) {
             LedgerFilterSheet(
                 draft: filter,
@@ -316,11 +357,13 @@ struct LedgerScreen: View {
         return comps.year == selectedYear && comps.month == selectedMonth
     }
 
+    private func togglePrivacy() {
+        preferences.privacyBlurEnabled.toggle()
+        ledgerStore.syncWidgetSnapshot()
+    }
+
     private var privacyButton: some View {
-        Button {
-            preferences.privacyBlurEnabled.toggle()
-            ledgerStore.syncWidgetSnapshot()
-        } label: {
+        Button(action: togglePrivacy) {
             Label(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额",
                   systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
         }
@@ -329,19 +372,13 @@ struct LedgerScreen: View {
         .frame(minWidth: 44, minHeight: 44)
     }
 
-    private var monthHeroCard: some View {
-        let summary = self.summary
+    private func monthHeroCard(_ summary: MonthSummaryMetrics) -> some View {
         let hidden = preferences.privacyBlurEnabled
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                MonthNavigator(year: $selectedYear, month: $selectedMonth)
-                Spacer()
-                privacyButton
-            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(isViewingCurrentMonth ? "本月净支出" : "月度净支出")
@@ -355,6 +392,9 @@ struct LedgerScreen: View {
                     .contentTransition(.numericText())
                     .animation(reduceMotion || hidden ? nil : .snappy, value: monthKey)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 46)
+            .overlay(alignment: .topTrailing) { privacyButton }
             layout {
                 monthMetric("收入", cents: summary.incomeCents, color: financeColors.income)
                 monthMetric("收支差额", cents: summary.netBalanceCents, color: .primary)
