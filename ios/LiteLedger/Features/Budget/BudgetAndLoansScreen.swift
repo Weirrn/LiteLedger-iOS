@@ -15,7 +15,7 @@ struct BudgetAndLoansScreen: View {
     let onOpenNewLoan: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var compact = false
+    @State private var headerScroll = HeaderScrollState()
     @State private var showAllCategories = false
     @State private var showForecast = false
     @State private var editingBudgetItem: CategoryBudgetProgress?
@@ -95,16 +95,21 @@ struct BudgetAndLoansScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(16)
         .observeBottomBarScroll(for: .budget)
-        .adaptiveHeader {
-            MonthNavigator(year: $selectedYear, month: $selectedMonth,
-                           summary: compact ? budgetHeading(totals) : nil)
-            Button {
+        .observeHeaderScroll($headerScroll, enterCompact: 108, exitCompact: 66)
+        .adaptiveHeader(scrolled: headerScroll.isScrolled) {
+            MonthNavigator(
+                year: $selectedYear,
+                month: $selectedMonth,
+                summary: headerScroll.isCompact ? budgetHeading(totals) : nil
+            )
+            LedgerGlassCircleButton(
+                symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye",
+                active: preferences.privacyBlurEnabled,
+                accessibilityLabel: preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额"
+            ) {
                 preferences.privacyBlurEnabled.toggle()
                 ledgerStore.syncWidgetSnapshot()
-            } label: {
-                LedgerBarIcon(symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
             }
-            .accessibilityLabel(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额")
         }
         .onChange(of: monthKey) {
             showAllCategories = false
@@ -216,10 +221,18 @@ struct BudgetAndLoansScreen: View {
     private func budgetHeading(_ totals: MonthSummaryMetrics) -> PeriodSummary {
         let hidden = preferences.privacyBlurEnabled
         guard let remaining = totals.budgetRemainingCents else {
-            return PeriodSummary(label: "净支出", cents: totals.netExpenseCents, hidden: hidden)
+            return PeriodSummary(label: "净支", cents: totals.netExpenseCents, hidden: hidden)
         }
-        return PeriodSummary(label: hidden ? "剩余预算" : remainingTitle(remaining),
-                             cents: abs(remaining), hidden: hidden)
+        if hidden {
+            return PeriodSummary(label: "剩余", cents: abs(remaining), hidden: true)
+        }
+        if remaining < 0 {
+            return PeriodSummary(label: "超支", cents: abs(remaining), hidden: false, isAlert: true)
+        }
+        if remaining == 0 {
+            return PeriodSummary(label: "用完", cents: 0, hidden: false)
+        }
+        return PeriodSummary(label: "剩余", cents: remaining, hidden: false)
     }
 
     @ViewBuilder
@@ -273,7 +286,6 @@ struct BudgetAndLoansScreen: View {
                     insights: insights,
                     hasPreviousMonthBudgets: !prevMonthBudgets.isEmpty
                 )
-                .trackSummary($compact)
             }
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
         }

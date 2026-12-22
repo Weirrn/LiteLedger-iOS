@@ -302,7 +302,7 @@ struct QuickRecordToolbarMenu: View {
             Button("记借还往来", systemImage: "arrow.left.arrow.right", action: onRecordLoan)
             Button("周期账单管理", systemImage: "calendar.badge.clock", action: onOpenRecurring)
         } label: {
-            LedgerBarIcon(symbol: "ellipsis")
+            LedgerGlassBarIcon(symbol: "ellipsis", weight: .semibold)
         }
         .menuIndicator(.hidden)
         .accessibilityLabel("更多操作")

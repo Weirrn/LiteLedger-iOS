@@ -18,7 +18,7 @@ struct AnalyticsScreen: View {
     @Environment(\.financeColors) private var colors
     @Environment(\.dynamicTypeSize) private var size
     @AppStorage("analytics.showCumulative") private var cumulative = false
-    @State private var compact = false
+    @State private var headerScroll = HeaderScrollState()
     @State private var period: AnalyticsPeriod = .month
     @State private var type: TransactionType = .expense
     @State private var offset: Int
@@ -71,7 +71,7 @@ struct AnalyticsScreen: View {
             }
 
             Section {
-                heroSummaryCard(data).trackSummary($compact)
+                heroSummaryCard(data)
             }
             .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
 
@@ -104,11 +104,14 @@ struct AnalyticsScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .observeBottomBarScroll(for: .analytics)
-        .adaptiveHeader {
+        .observeHeaderScroll($headerScroll, enterCompact: 126, exitCompact: 78)
+        .adaptiveHeader(scrolled: headerScroll.isScrolled) {
             if monthOnly {
-                Button { dismiss() } label: {
-                    LedgerBarIcon(symbol: "chevron.backward")
-                }.accessibilityLabel("返回年度统计")
+                LedgerGlassCircleButton(
+                    symbol: "chevron.backward",
+                    weight: .semibold,
+                    accessibilityLabel: "返回年度统计"
+                ) { dismiss() }
             }
             periodMenu(data)
             privacyButton
@@ -156,7 +159,8 @@ struct AnalyticsScreen: View {
 
     private func periodMenu(_ data: AnalyticsSnapshot) -> some View {
         let annual = period == .year
-        let summary = PeriodSummary(label: annual ? "年度结余" : metric,
+        let compactLabel = annual ? "结余" : (type == .expense ? "净支" : "收入")
+        let summary = PeriodSummary(label: compactLabel,
                                     cents: annual ? data.incomeCents - data.netExpenseCents : data.totalDisplayCents,
                                     hidden: hidden)
         let title = data.periodTitle
@@ -182,7 +186,7 @@ struct AnalyticsScreen: View {
                 Text("收入").tag(TransactionType.income)
             }
         } label: {
-            PeriodHeading(title: title, shortTitle: short, summary: compact ? summary : nil)
+            PeriodHeading(title: title, shortTitle: short, summary: headerScroll.isCompact ? summary : nil)
         }
         .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { gesture in
             let delta = gesture.translation
@@ -192,13 +196,14 @@ struct AnalyticsScreen: View {
     }
 
     private var privacyButton: some View {
-        Button {
+        LedgerGlassCircleButton(
+            symbol: hidden ? "eye.slash" : "eye",
+            active: hidden,
+            accessibilityLabel: hidden ? "显示金额" : "隐藏金额"
+        ) {
             preferences.privacyBlurEnabled.toggle()
             ledgerStore.syncWidgetSnapshot()
-        } label: {
-            LedgerBarIcon(symbol: hidden ? "eye.slash" : "eye")
         }
-        .accessibilityLabel(hidden ? "显示金额" : "隐藏金额")
     }
 
     // MARK: - 统一 Hero 总览卡片

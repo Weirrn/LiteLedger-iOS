@@ -127,24 +127,33 @@ struct QuickEntryActions: Sendable {
 
 struct QuickEntryBar: View {
     let actions: QuickEntryActions
-    var width: CGFloat = 100
+    var width: CGFloat? = nil
     @Environment(\.ledgerAccent) private var accent
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @State private var feedback = false
 
     var body: some View {
-        let height: CGFloat = actions.position == .top ? 44 : 50
+        let isTop = actions.position == .top
+        let capsuleHeight: CGFloat = isTop ? LedgerBarLayout.controlVisual : 54
+        let capsuleWidth: CGFloat = width ?? (isTop ? LedgerBarLayout.topEntryWidth : LedgerBarLayout.bottomEntryWidth)
+        let gemSize: CGFloat = isTop ? 30 : 44
+        let leadingPad: CGFloat = 4
+        let trailingPad: CGFloat = isTop ? 3 : 5
+        let photoWidth = max(28, capsuleWidth - leadingPad - trailingPad - gemSize)
         let ink = scheme == .dark ? Color.black : Color.white
+
         HStack(spacing: 0) {
             Button {
                 feedback.toggle()
                 actions.photo()
             } label: {
                 Image(systemName: "photo")
-                    .font(.system(size: 19, weight: .medium))
+                    .font(.system(size: isTop ? 15 : 18, weight: .medium))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(ink)
-                    .frame(width: width / 2, height: height).contentShape(Rectangle())
+                    .foregroundStyle(Color.primary)
+                    .frame(width: photoWidth, height: capsuleHeight)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("识图记账")
             .accessibilityHint("轻点选择支付截图，长按打开更多识图方式")
@@ -154,15 +163,27 @@ struct QuickEntryBar: View {
                 }
                 Button("打开识图页面", systemImage: "doc.text.viewfinder", action: actions.scan)
             }
+
             Button {
                 feedback.toggle()
                 actions.record()
             } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 23, weight: .semibold))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(ink)
-                    .frame(width: width / 2, height: height).contentShape(Rectangle())
+                ZStack {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: gemSize, height: gemSize)
+                        .shadow(
+                            color: accent.opacity(scheme == .dark ? 0.22 : 0.28),
+                            radius: isTop ? 4 : 6,
+                            y: isTop ? 1.5 : 2.5
+                        )
+                    Image(systemName: "plus")
+                        .font(.system(size: isTop ? 15 : 20, weight: .bold))
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(ink)
+                }
+                .frame(width: gemSize, height: capsuleHeight)
+                .contentShape(Rectangle())
             }
             .accessibilityLabel("手动记账")
             .accessibilityHint("长按打开快捷记账菜单")
@@ -172,15 +193,13 @@ struct QuickEntryBar: View {
                 Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: actions.importBills)
             }
         }
+        .padding(.leading, leadingPad)
+        .padding(.trailing, trailingPad)
+        .frame(width: capsuleWidth, height: capsuleHeight)
         .fixedSize()
         .buttonStyle(.plain)
-        .background(accent, in: Capsule())
-        .overlay {
-            Rectangle().fill(ink.opacity(0.32))
-                .frame(width: 0.8, height: height * 0.64)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
-        .shadow(color: accent.opacity(actions.position == .top ? 0 : 0.22), radius: 7, y: 3)
+        .ledgerGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
+        .frame(height: isTop ? LedgerBarLayout.hitHeight : capsuleHeight)
         .sensoryFeedback(.selection, trigger: feedback)
     }
 }
@@ -259,7 +278,7 @@ struct FloatingLedgerBottomBar: View {
             }
         }
         .frame(width: geometry.width, height: 54, alignment: .leading)
-        .dockGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
+        .ledgerGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
         .animation(dockAnimation, value: collapsed)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selectedTab)
     }
@@ -307,41 +326,71 @@ struct FloatingLedgerBottomBar: View {
     }
 }
 
-private struct DockGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
+struct LedgerGlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let opaque: Bool
     let interactive: Bool
+    var tint: Color? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if opaque {
             content
-                .background(Color(.secondarySystemGroupedBackground), in: shape)
-                .overlay {
-                    shape.strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.75)
+                .background {
+                    if let tint {
+                        shape.fill(Color(.secondarySystemGroupedBackground))
+                            .overlay(shape.fill(tint.opacity(colorScheme == .dark ? 0.22 : 0.12)))
+                    } else {
+                        shape.fill(Color(.secondarySystemGroupedBackground))
+                    }
                 }
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
-        } else if #available(iOS 26.0, *) {
-            content
-                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-        } else {
-            content
-                .background(.regularMaterial, in: shape)
                 .overlay {
                     shape.strokeBorder(
-                        .white.opacity(colorScheme == .dark ? 0.16 : 0.75),
+                        (tint ?? Color(.separator)).opacity(tint != nil ? 0.36 : 0.45),
                         lineWidth: 0.75
                     )
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.12), radius: 12, y: 4)
+                .shadow(color: .black.opacity(0.09), radius: 7, y: 2.5)
+        } else if #available(iOS 26.0, *) {
+            content
+                .background {
+                    if let tint {
+                        shape.fill(tint.opacity(colorScheme == .dark ? 0.22 : 0.13))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            content
+                .background {
+                    shape.fill(.regularMaterial)
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint.opacity(colorScheme == .dark ? 0.22 : 0.13))
+                            }
+                        }
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        (tint ?? Color.white).opacity(tint != nil ? 0.34 : (colorScheme == .dark ? 0.16 : 0.75)),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+                }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.36 : 0.10), radius: 10, y: 3)
         }
     }
 }
 
-private extension View {
-    func dockGlassSurface<S: InsettableShape>(shape: S, opaque: Bool, interactive: Bool) -> some View {
-        modifier(DockGlassSurfaceModifier(shape: shape, opaque: opaque, interactive: interactive))
+extension View {
+    func ledgerGlassSurface<S: InsettableShape>(
+        shape: S,
+        opaque: Bool,
+        interactive: Bool = true,
+        tint: Color? = nil
+    ) -> some View {
+        modifier(LedgerGlassSurfaceModifier(shape: shape, opaque: opaque, interactive: interactive, tint: tint))
     }
 }
 

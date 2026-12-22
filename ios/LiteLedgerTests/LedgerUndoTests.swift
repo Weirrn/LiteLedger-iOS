@@ -109,11 +109,16 @@ final class AdaptiveNavigationTests: XCTestCase {
     }
 
     func testNavigationWidthsAndCollapsedAlignment() {
+        XCTAssertEqual(LedgerBarLayout.inset, 16)
+        XCTAssertEqual(LedgerBarLayout.controlVisual, 36)
+        XCTAssertEqual(LedgerBarLayout.topEntryWidth, 72)
+        XCTAssertEqual(LedgerBarLayout.bottomEntryWidth, 96)
         for width: CGFloat in [320, 375, 390, 402, 430, 440] {
-            let entry = LedgerBarLayout.entryWidth(in: width)
-            XCTAssertGreaterThanOrEqual(entry / 2, 44)
-            XCTAssertGreaterThanOrEqual(width - 2 * LedgerBarLayout.inset - 3 * LedgerBarLayout.control - entry, 84)
-            for available in [width - 20, width - 20 - 100 - 10] {
+            let titleRoomTop = LedgerBarLayout.ledgerTitleWidth(in: width, topEntry: true)
+            let titleRoomBottom = LedgerBarLayout.ledgerTitleWidth(in: width, topEntry: false)
+            XCTAssertGreaterThanOrEqual(titleRoomTop, 88)
+            XCTAssertGreaterThan(titleRoomBottom, titleRoomTop)
+            for available in [width - 20, width - 20 - LedgerBarLayout.bottomEntryWidth - 10] {
                 let bar = NavigationCapsuleLayout(available: available, collapsed: false)
                 let small = NavigationCapsuleLayout(available: available, collapsed: true)
                 XCTAssertGreaterThanOrEqual(bar.itemWidth, 44)
@@ -126,6 +131,41 @@ final class AdaptiveNavigationTests: XCTestCase {
                 XCTAssertEqual(edge, available - 4)
             }
         }
+    }
+
+    func testHeaderScrollCompactHysteresis() {
+        var state = HeaderScrollState()
+        XCTAssertFalse(state.isScrolled)
+        XCTAssertFalse(state.isCompact)
+
+        state.update(offsetY: 12, enterCompact: 120, exitCompact: 72)
+        XCTAssertTrue(state.isScrolled)
+        XCTAssertFalse(state.isCompact)
+
+        // 滞回区间内不误切换
+        state.update(offsetY: 119, enterCompact: 120, exitCompact: 72)
+        XCTAssertFalse(state.isCompact)
+
+        // 越过进入阈值切为单行紧凑汇总
+        state.update(offsetY: 120, enterCompact: 120, exitCompact: 72)
+        XCTAssertTrue(state.isCompact)
+
+        // 回滚到滞回带内保持紧凑，避免边界抖动
+        state.update(offsetY: 85, enterCompact: 120, exitCompact: 72)
+        XCTAssertTrue(state.isCompact)
+
+        // 越过退出阈值恢复年月
+        state.update(offsetY: 72, enterCompact: 120, exitCompact: 72)
+        XCTAssertFalse(state.isCompact)
+        XCTAssertTrue(state.isScrolled)
+
+        state.update(offsetY: 0, enterCompact: 120, exitCompact: 72)
+        XCTAssertFalse(state.isScrolled)
+        XCTAssertFalse(state.isCompact)
+
+        state.update(offsetY: 160, enterCompact: 120, exitCompact: 72)
+        state.reset()
+        XCTAssertEqual(state, HeaderScrollState())
     }
 
     @MainActor

@@ -49,9 +49,10 @@ struct LedgerScreen: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.bottomBarController) private var bottomBarController
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     @State private var filter = TransactionSearchFilter()
     @State private var searching = false
-    @State private var compact = false
+    @State private var headerScroll = HeaderScrollState()
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showFilterSheet = false
@@ -107,7 +108,7 @@ struct LedgerScreen: View {
         List {
             if !filter.isActive {
                 Section {
-                    monthHeroCard(totals).trackSummary($compact)
+                    monthHeroCard(totals)
                 }
                 .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
             } else {
@@ -197,6 +198,7 @@ struct LedgerScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .observeBottomBarScroll(for: .ledger)
+        .observeHeaderScroll($headerScroll, enterCompact: 120, exitCompact: 72)
         .onChange(of: searchFocused) { _, focused in
             bottomBarController?.isHiddenForKeyboard = focused
         }
@@ -204,11 +206,15 @@ struct LedgerScreen: View {
             bottomBarController?.isHiddenForKeyboard = false
         }
         .scrollDismissesKeyboard(.immediately)
-        .adaptiveHeader {
+        .adaptiveHeader(scrolled: headerScroll.isScrolled, hideQuickEntry: searching) {
             filterButton
             if searching {
                 HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("搜索账单", text: $filter.query)
+                        .font(.subheadline)
                         .accessibilityHint("搜索商家、交易内容、资金来源等")
                         .focused($searchFocused)
                         .submitLabel(.search)
@@ -219,45 +225,70 @@ struct LedgerScreen: View {
                         }
                     if !filter.query.isEmpty {
                         Button { filter.query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                        }.accessibilityLabel("清空搜索")
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: LedgerBarLayout.controlVisual)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("清空搜索")
                     }
                 }
-                .padding(.leading, 10)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.leading, 12)
+                .padding(.trailing, filter.query.isEmpty ? 12 : 4)
+                .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.controlVisual, maxHeight: LedgerBarLayout.controlVisual)
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .background(.quaternary, in: Capsule())
+                .ledgerGlassSurface(shape: Capsule(), opaque: opaque, interactive: false)
                 .transition(.opacity)
-                Button {
+
+                LedgerGlassCircleButton(symbol: "xmark", weight: .semibold, accessibilityLabel: "退出搜索") {
                     searchFocused = false
                     filter.query = ""
                     searching = false
-                } label: {
-                    LedgerBarIcon(symbol: "xmark")
-                }.accessibilityLabel("退出搜索")
+                }
             } else {
                 if filter.isActive {
-                    Button("全部月份") { showFilterSheet = true }
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                    Button {
+                        showFilterSheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("全部月份")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.hitHeight, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 } else {
-                    MonthNavigator(year: $selectedYear, month: $selectedMonth,
-                                   summary: compact ? PeriodSummary(label: "净支出", cents: totals.netExpenseCents,
-                                                                    hidden: preferences.privacyBlurEnabled) : nil)
+                    MonthNavigator(
+                        year: $selectedYear,
+                        month: $selectedMonth,
+                        summary: headerScroll.isCompact
+                            ? PeriodSummary(label: "净支", cents: totals.netExpenseCents, hidden: preferences.privacyBlurEnabled)
+                            : nil
+                    )
                 }
-                Button { searching = true } label: {
-                    LedgerBarIcon(symbol: "magnifyingglass")
-                }.accessibilityLabel("搜索账单")
-                QuickRecordToolbarMenu(
-                    onImportBills: onOpenImportBills,
-                    onOpenTemplates: onOpenTemplates,
-                    onRecordLoan: onOpenLoanRecord,
-                    onOpenRecurring: onOpenRecurring,
-                    hidden: preferences.privacyBlurEnabled,
-                    togglePrivacy: togglePrivacy
-                )
+                LedgerGlassCapsuleGroup {
+                    Button { searching = true } label: {
+                        LedgerGlassBarIcon(symbol: "magnifyingglass")
+                    }
+                    .accessibilityLabel("搜索账单")
+                    QuickRecordToolbarMenu(
+                        onImportBills: onOpenImportBills,
+                        onOpenTemplates: onOpenTemplates,
+                        onRecordLoan: onOpenLoanRecord,
+                        onOpenRecurring: onOpenRecurring,
+                        hidden: preferences.privacyBlurEnabled,
+                        togglePrivacy: togglePrivacy
+                    )
+                }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: searching)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: searching)
         .sheet(isPresented: $showFilterSheet) {
             LedgerFilterSheet(
                 draft: filter,
@@ -272,25 +303,35 @@ struct LedgerScreen: View {
     }
 
     private var filterButton: some View {
-        Button {
+        let active = filter.hasAdvancedConditions
+        return Button {
             searchFocused = false
             showFilterSheet = true
         } label: {
-            VStack(spacing: 3.5) {
-                ForEach([19, 14, 8], id: \.self) { width in
-                    Capsule().fill(accent).frame(width: CGFloat(width), height: 2.3)
+            VStack(spacing: 2.6) {
+                ForEach([14.0, 9.5, 5.0], id: \.self) { width in
+                    Capsule()
+                        .fill(active ? accent : Color.primary)
+                        .frame(width: width, height: 1.9)
                 }
             }
-            .frame(width: 40, height: 40)
-            .background(Color(.secondarySystemGroupedBackground), in: Circle())
-            .overlay {
-                if filter.hasAdvancedConditions { Circle().strokeBorder(accent, lineWidth: 2) }
+            .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.controlVisual)
+            .ledgerGlassSurface(shape: Circle(), opaque: opaque, interactive: true, tint: active ? accent : nil)
+            .overlay(alignment: .topTrailing) {
+                if active {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 6, height: 6)
+                        .offset(x: -5, y: 5)
+                        .allowsHitTesting(false)
+                }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.hitHeight)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("高级筛选")
-        .accessibilityValue(filter.hasAdvancedConditions ? "已启用" : "未启用")
+        .accessibilityValue(active ? "已启用" : "未启用")
     }
 
     // MARK: - 筛选结果汇总条

@@ -30,6 +30,7 @@ struct SettingsScreen: View {
     @State private var pendingImportPreview: BackupPreview?
     @State private var showClearConfirm = false
     @State private var showDemoConfirm = false
+    @State private var headerScroll = HeaderScrollState()
 
     private var openLoanCount: Int {
         ledgerStore.loans.filter { $0.status == .open }.count
@@ -305,8 +306,12 @@ struct SettingsScreen: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
         .observeBottomBarScroll(for: .settings)
-        .adaptiveHeader {
-            Text("设置").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+        .observeHeaderScroll($headerScroll)
+        .adaptiveHeader(scrolled: headerScroll.isScrolled) {
+            Text("设置")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.hitHeight, alignment: .leading)
         }
         .fileExporter(
             isPresented: $showExporter,
@@ -613,14 +618,21 @@ private struct EntryPositionPreview: View {
     @Environment(\.ledgerAccent) private var accent
 
     private var pill: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             Image(systemName: "photo")
-            Image(systemName: "plus")
+                .font(.system(size: 7.5, weight: .semibold))
+                .foregroundStyle(.primary)
+            ZStack {
+                Circle().fill(accent).frame(width: 12, height: 12)
+                Image(systemName: "plus")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+            }
         }
-        .font(.system(size: 8, weight: .bold))
-        .foregroundStyle(Color(uiColor: .systemBackground))
-        .frame(width: 32, height: 16)
-        .background(accent, in: Capsule())
+        .padding(.leading, 5)
+        .padding(.trailing, 2)
+        .frame(height: 16)
+        .background(.quaternary, in: Capsule())
     }
 
     var body: some View {
