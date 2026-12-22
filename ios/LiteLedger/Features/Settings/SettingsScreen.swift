@@ -309,7 +309,7 @@ struct SettingsScreen: View {
         .observeHeaderScroll($headerScroll)
         .adaptiveHeader(scrolled: headerScroll.isScrolled) {
             Text("设置")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 19, weight: .bold))
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.hitHeight, alignment: .leading)
         }

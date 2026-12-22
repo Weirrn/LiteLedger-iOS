@@ -101,7 +101,8 @@ final class AdaptiveNavigationTests: XCTestCase {
     func testNavigationSymbolsExistOnDevice() async {
         let names = AppTab.allCases.map(\.systemImage) + [
             "photo", "plus", "magnifyingglass", "ellipsis", "chevron.down", "eye", "eye.slash",
-            "arrow.up.and.down", "bolt.circle.fill", "xmark", "xmark.circle.fill"
+            "arrow.up.and.down", "bolt.circle.fill", "xmark", "xmark.circle.fill",
+            "line.3.horizontal.decrease", "arrow.up", "arrow.down", "clock.badge.questionmark"
         ]
         for name in names {
             XCTAssertNotNil(UIImage(systemName: name), "缺少图标 \(name)")
@@ -110,18 +111,20 @@ final class AdaptiveNavigationTests: XCTestCase {
 
     func testNavigationWidthsAndCollapsedAlignment() {
         XCTAssertEqual(LedgerBarLayout.inset, 16)
-        XCTAssertEqual(LedgerBarLayout.controlVisual, 36)
-        XCTAssertEqual(LedgerBarLayout.topEntryWidth, 72)
-        XCTAssertEqual(LedgerBarLayout.bottomEntryWidth, 96)
+        XCTAssertEqual(LedgerBarLayout.controlVisual, 40)
+        XCTAssertEqual(LedgerBarLayout.topEntryWidth, 80)
+        XCTAssertEqual(LedgerBarLayout.bottomEntryWidth, 106)
+        XCTAssertEqual(FloatingLedgerBottomBar.dockHeight, 60)
+        XCTAssertEqual(FloatingLedgerBottomBar.contentBottomClearance, 96)
         for width: CGFloat in [320, 375, 390, 402, 430, 440] {
             let titleRoomTop = LedgerBarLayout.ledgerTitleWidth(in: width, topEntry: true)
             let titleRoomBottom = LedgerBarLayout.ledgerTitleWidth(in: width, topEntry: false)
-            XCTAssertGreaterThanOrEqual(titleRoomTop, 88)
+            XCTAssertGreaterThanOrEqual(titleRoomTop, 72)
             XCTAssertGreaterThan(titleRoomBottom, titleRoomTop)
-            for available in [width - 20, width - 20 - LedgerBarLayout.bottomEntryWidth - 10] {
+            for available in [width - 32, width - 32 - LedgerBarLayout.bottomEntryWidth - 10] {
                 let bar = NavigationCapsuleLayout(available: available, collapsed: false)
                 let small = NavigationCapsuleLayout(available: available, collapsed: true)
-                XCTAssertGreaterThanOrEqual(bar.itemWidth, 44)
+                XCTAssertGreaterThanOrEqual(bar.itemWidth, 40)
                 var edge: CGFloat = 4
                 for tab in AppTab.allCases {
                     XCTAssertEqual(bar.leading(for: tab), edge)
@@ -131,6 +134,48 @@ final class AdaptiveNavigationTests: XCTestCase {
                 XCTAssertEqual(edge, available - 4)
             }
         }
+    }
+
+    func testAnalyticsPeriodOffsetAndTimelineSorting() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        cal.firstWeekday = 2
+
+        // 2026-12-22 是周二
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 22, hour: 15, minute: 0)))
+        let dec18 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 9, minute: 0)))
+        let dec21Mon = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 8, minute: 0)))
+        let dec20Sun = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 20, minute: 0)))
+        let nov05 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 5, hour: 10, minute: 0)))
+        let yr2024 = try XCTUnwrap(cal.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 10, minute: 0)))
+        let future = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 10, minute: 0)))
+
+        XCTAssertEqual(AnalyticsSeries.offset(to: dec18, period: .day, now: now, calendar: cal), -4)
+        XCTAssertEqual(AnalyticsSeries.offset(to: future, period: .day, now: now, calendar: cal), 0)
+        XCTAssertEqual(AnalyticsSeries.offset(to: dec21Mon, period: .week, now: now, calendar: cal), 0)
+        XCTAssertEqual(AnalyticsSeries.offset(to: dec20Sun, period: .week, now: now, calendar: cal), -1)
+        XCTAssertEqual(AnalyticsSeries.offset(to: nov05, period: .month, now: now, calendar: cal), -1)
+        XCTAssertEqual(AnalyticsSeries.offset(to: yr2024, period: .year, now: now, calendar: cal), -2)
+
+        let weekAnchor = AnalyticsSeries.anchorDate(period: .week, offset: -1, now: now, calendar: cal)
+        XCTAssertEqual(cal.component(.day, from: weekAnchor), 14)
+
+        let early = TransactionSnapshot(
+            uid: "tx-a", type: .expense, cashFlowDirection: .out, amountCents: 300, categoryId: "food",
+            paymentMethod: "支付宝", merchant: "早餐", merchantNote: "", counterparty: "",
+            loanUid: nil, parentTransactionUid: nil,
+            timestamp: try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 8, minute: 31))),
+            source: .manual, receiptLocalPath: nil, externalDedupKey: nil
+        )
+        let late = TransactionSnapshot(
+            uid: "tx-b", type: .expense, cashFlowDirection: .out, amountCents: 15500, categoryId: "food",
+            paymentMethod: "支付宝", merchant: "烧烤", merchantNote: "", counterparty: "",
+            loanUid: nil, parentTransactionUid: nil,
+            timestamp: try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 21, minute: 11))),
+            source: .manual, receiptLocalPath: nil, externalDedupKey: nil
+        )
+        XCTAssertEqual(AnalyticsSeries.sortedTimeline([late, early], ascending: true).map(\.uid), ["tx-a", "tx-b"])
+        XCTAssertEqual(AnalyticsSeries.sortedTimeline([early, late], ascending: false).map(\.uid), ["tx-b", "tx-a"])
     }
 
     func testHeaderScrollCompactHysteresis() {

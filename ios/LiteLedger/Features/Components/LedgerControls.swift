@@ -85,14 +85,14 @@ struct SummaryBackground: View {
 }
 
 enum LedgerBarLayout {
-    static let controlVisual: CGFloat = 36
+    static let controlVisual: CGFloat = 40
     static let hitHeight: CGFloat = 44
-    static let height: CGFloat = 52
+    static let height: CGFloat = 56
     static let inset: CGFloat = 16
-    static let itemSpacing: CGFloat = 8
-    static let actionGroupWidth: CGFloat = 68
-    static let topEntryWidth: CGFloat = 72
-    static let bottomEntryWidth: CGFloat = 96
+    static let itemSpacing: CGFloat = 7
+    static let actionGroupWidth: CGFloat = 74
+    static let topEntryWidth: CGFloat = 80
+    static let bottomEntryWidth: CGFloat = 106
 
     /// 明细页留给标题与紧凑金额的可用净宽。
     static func ledgerTitleWidth(in totalWidth: CGFloat, topEntry: Bool) -> CGFloat {
@@ -133,14 +133,14 @@ struct LedgerGlassBarIcon: View {
     var body: some View {
         Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 15.5, weight: weight))
-            .foregroundStyle(tint ?? Color.primary)
-            .frame(width: 32, height: LedgerBarLayout.controlVisual)
+            .font(.system(size: 16.5, weight: weight))
+            .foregroundStyle(tint ?? Color(.label))
+            .frame(width: 35, height: LedgerBarLayout.controlVisual)
             .contentShape(Rectangle())
     }
 }
 
-/// 独立的 36 pt 液态玻璃圆钮（用于隐私、关闭搜索、二级返回）。
+/// 独立的 40 pt 液态玻璃圆钮（用于隐私、关闭搜索、二级返回）。
 struct LedgerGlassCircleButton: View {
     let symbol: String
     var weight: Font.Weight = .medium
@@ -155,8 +155,8 @@ struct LedgerGlassCircleButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
-                .font(.system(size: 15.5, weight: active ? .semibold : weight))
-                .foregroundStyle(active ? accent : Color.primary)
+                .font(.system(size: 16.5, weight: active ? .semibold : weight))
+                .foregroundStyle(active ? accent : Color(.label))
                 .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.controlVisual)
                 .ledgerGlassSurface(shape: Circle(), opaque: opaque, interactive: true, tint: active ? accent : nil)
                 .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.hitHeight)
@@ -314,7 +314,7 @@ struct PeriodHeading: View {
                 let showAlert = summary.isAlert && !summary.hidden
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(summary.label)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(showAlert ? financeColors.budgetExceeded.opacity(0.86) : Color.secondary)
                         .fixedSize()
                     ViewThatFits(in: .horizontal) {
@@ -324,11 +324,11 @@ struct PeriodHeading: View {
                                 .fixedSize()
                         }
                     }
-                    .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(showAlert ? financeColors.budgetExceeded : Color.primary)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.tertiary)
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
                 }
@@ -341,10 +341,10 @@ struct PeriodHeading: View {
                         Text(title).fixedSize()
                         Text(shortTitle).fixedSize()
                     }
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(.primary)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.secondary)
                 }
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))

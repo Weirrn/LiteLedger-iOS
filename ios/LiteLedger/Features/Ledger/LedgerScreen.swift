@@ -253,10 +253,10 @@ struct LedgerScreen: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text("全部月份")
-                                .font(.system(size: 17, weight: .bold))
+                                .font(.system(size: 18, weight: .bold))
                                 .foregroundStyle(.primary)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 10.5, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.hitHeight, alignment: .leading)
@@ -308,26 +308,23 @@ struct LedgerScreen: View {
             searchFocused = false
             showFilterSheet = true
         } label: {
-            VStack(spacing: 2.6) {
-                ForEach([14.0, 9.5, 5.0], id: \.self) { width in
-                    Capsule()
-                        .fill(active ? accent : Color.primary)
-                        .frame(width: width, height: 1.9)
+            Image(systemName: "line.3.horizontal.decrease")
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: 16.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? accent : Color(.label))
+                .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.controlVisual)
+                .ledgerGlassSurface(shape: Circle(), opaque: opaque, interactive: true, tint: active ? accent : nil)
+                .overlay(alignment: .topTrailing) {
+                    if active {
+                        Circle()
+                            .fill(accent)
+                            .frame(width: 6.5, height: 6.5)
+                            .offset(x: -5.5, y: 5.5)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
-            .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.controlVisual)
-            .ledgerGlassSurface(shape: Circle(), opaque: opaque, interactive: true, tint: active ? accent : nil)
-            .overlay(alignment: .topTrailing) {
-                if active {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 6, height: 6)
-                        .offset(x: -5, y: 5)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.hitHeight)
-            .contentShape(Rectangle())
+                .frame(width: LedgerBarLayout.controlVisual, height: LedgerBarLayout.hitHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("高级筛选")
@@ -422,13 +419,18 @@ struct LedgerScreen: View {
     }
 
     private var privacyButton: some View {
-        Button(action: togglePrivacy) {
-            Label(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额",
-                  systemImage: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
+        let hidden = preferences.privacyBlurEnabled
+        return Button(action: togglePrivacy) {
+            Image(systemName: hidden ? "eye.slash" : "eye")
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: 16.5, weight: hidden ? .semibold : .medium))
+                .foregroundStyle(hidden ? accent : Color.secondary)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .frame(minWidth: 44, minHeight: 44)
+        .accessibilityLabel(hidden ? "显示金额" : "隐藏金额")
     }
 
     private func monthHeroCard(_ summary: MonthSummaryMetrics) -> some View {

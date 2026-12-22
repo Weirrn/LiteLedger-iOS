@@ -37,6 +37,68 @@ enum AnalyticsSeries {
         return min(0, calendar.dateComponents([unit], from: origin, to: target).value(for: unit) ?? 0)
     }
 
+    static func startOfWeek(for date: Date, calendar: Calendar = .current) -> Date {
+        var cal = calendar
+        cal.firstWeekday = 2
+        let dayStart = cal.startOfDay(for: date)
+        let weekday = cal.component(.weekday, from: dayStart)
+        let daysSinceMonday = (weekday + 5) % 7
+        return cal.date(byAdding: .day, value: -daysSinceMonday, to: dayStart) ?? dayStart
+    }
+
+    static func offset(to date: Date, period: AnalyticsPeriod, now: Date, calendar: Calendar = .current) -> Int {
+        var cal = calendar
+        cal.firstWeekday = 2
+        let startOfToday = cal.startOfDay(for: now)
+        let targetDay = cal.startOfDay(for: date)
+        switch period {
+        case .day:
+            return min(0, cal.dateComponents([.day], from: startOfToday, to: targetDay).day ?? 0)
+        case .week:
+            let todayMonday = startOfWeek(for: startOfToday, calendar: cal)
+            let targetMonday = startOfWeek(for: targetDay, calendar: cal)
+            let days = cal.dateComponents([.day], from: todayMonday, to: targetMonday).day ?? 0
+            return min(0, days / 7)
+        case .month:
+            let nowMonth = cal.date(from: cal.dateComponents([.year, .month], from: startOfToday)) ?? startOfToday
+            let targetMonth = cal.date(from: cal.dateComponents([.year, .month], from: targetDay)) ?? targetDay
+            return min(0, cal.dateComponents([.month], from: nowMonth, to: targetMonth).month ?? 0)
+        case .year:
+            let nowYear = cal.component(.year, from: startOfToday)
+            let targetYear = cal.component(.year, from: targetDay)
+            return min(0, targetYear - nowYear)
+        }
+    }
+
+    static func anchorDate(period: AnalyticsPeriod, offset: Int, now: Date, calendar: Calendar = .current) -> Date {
+        var cal = calendar
+        cal.firstWeekday = 2
+        let startOfToday = cal.startOfDay(for: now)
+        switch period {
+        case .day:
+            return cal.date(byAdding: .day, value: offset, to: startOfToday) ?? startOfToday
+        case .week:
+            let monday = startOfWeek(for: startOfToday, calendar: cal)
+            return cal.date(byAdding: .day, value: offset * 7, to: monday) ?? monday
+        case .month:
+            let comps = cal.dateComponents([.year, .month], from: startOfToday)
+            let thisFirst = cal.date(from: DateComponents(year: comps.year, month: comps.month, day: 1)) ?? startOfToday
+            return cal.date(byAdding: .month, value: offset, to: thisFirst) ?? thisFirst
+        case .year:
+            let year = cal.component(.year, from: startOfToday) + offset
+            return cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? startOfToday
+        }
+    }
+
+    static func sortedTimeline(_ records: [TransactionSnapshot], ascending: Bool) -> [TransactionSnapshot] {
+        records.sorted { lhs, rhs in
+            if lhs.timestamp != rhs.timestamp {
+                return ascending ? lhs.timestamp < rhs.timestamp : lhs.timestamp > rhs.timestamp
+            }
+            return ascending ? lhs.uid < rhs.uid : lhs.uid > rhs.uid
+        }
+    }
+
     static func missingExpenseDays(_ days: [AnalyticsDay], now: Date, calendar: Calendar = .current) -> Int {
         let completed = days.filter { $0.date < calendar.startOfDay(for: now) }
         guard let first = completed.firstIndex(where: \.hasExpense) else { return 0 }

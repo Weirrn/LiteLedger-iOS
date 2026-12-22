@@ -135,12 +135,12 @@ struct QuickEntryBar: View {
 
     var body: some View {
         let isTop = actions.position == .top
-        let capsuleHeight: CGFloat = isTop ? LedgerBarLayout.controlVisual : 54
+        let capsuleHeight: CGFloat = isTop ? LedgerBarLayout.controlVisual : 60
         let capsuleWidth: CGFloat = width ?? (isTop ? LedgerBarLayout.topEntryWidth : LedgerBarLayout.bottomEntryWidth)
-        let gemSize: CGFloat = isTop ? 30 : 44
+        let gemSize: CGFloat = isTop ? 34 : 48
         let leadingPad: CGFloat = 4
-        let trailingPad: CGFloat = isTop ? 3 : 5
-        let photoWidth = max(28, capsuleWidth - leadingPad - trailingPad - gemSize)
+        let trailingPad: CGFloat = isTop ? 3 : 6
+        let photoWidth = max(32, capsuleWidth - leadingPad - trailingPad - gemSize)
         let ink = scheme == .dark ? Color.black : Color.white
 
         HStack(spacing: 0) {
@@ -149,9 +149,9 @@ struct QuickEntryBar: View {
                 actions.photo()
             } label: {
                 Image(systemName: "photo")
-                    .font(.system(size: isTop ? 15 : 18, weight: .medium))
+                    .font(.system(size: isTop ? 16.5 : 19.5, weight: .medium))
                     .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(Color(.label))
                     .frame(width: photoWidth, height: capsuleHeight)
                     .contentShape(Rectangle())
             }
@@ -174,11 +174,11 @@ struct QuickEntryBar: View {
                         .frame(width: gemSize, height: gemSize)
                         .shadow(
                             color: accent.opacity(scheme == .dark ? 0.22 : 0.28),
-                            radius: isTop ? 4 : 6,
+                            radius: isTop ? 4.5 : 6.5,
                             y: isTop ? 1.5 : 2.5
                         )
                     Image(systemName: "plus")
-                        .font(.system(size: isTop ? 15 : 20, weight: .bold))
+                        .font(.system(size: isTop ? 17 : 21, weight: .bold))
                         .symbolRenderingMode(.monochrome)
                         .foregroundStyle(ink)
                 }
@@ -205,11 +205,12 @@ struct QuickEntryBar: View {
 }
 
 struct NavigationCapsuleLayout {
+    static let collapsedSize: CGFloat = 60
     let available: CGFloat
     let collapsed: Bool
 
-    var width: CGFloat { collapsed ? 54 : max(54, available) }
-    var itemWidth: CGFloat { collapsed ? 46 : (width - 8) / CGFloat(AppTab.allCases.count) }
+    var width: CGFloat { collapsed ? Self.collapsedSize : max(Self.collapsedSize, available) }
+    var itemWidth: CGFloat { collapsed ? 52 : (width - 8) / CGFloat(AppTab.allCases.count) }
 
     func leading(for tab: AppTab) -> CGFloat {
         let index = AppTab.allCases.firstIndex(of: tab) ?? 0
@@ -219,7 +220,8 @@ struct NavigationCapsuleLayout {
 
 struct FloatingLedgerBottomBar: View {
     /// 列表底部预留滚动余量，保证末行内容可完整滚动至底部控件上方
-    static let contentBottomClearance: CGFloat = 86
+    static let contentBottomClearance: CGFloat = 96
+    static let dockHeight: CGFloat = 60
 
     @Binding var selectedTab: AppTab
     let controller: BottomBarScrollController
@@ -234,6 +236,20 @@ struct FloatingLedgerBottomBar: View {
         reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.81, blendDuration: 0.12)
     }
 
+    private var bottomBackdropGradient: LinearGradient {
+        let base = Color(.systemGroupedBackground)
+        return LinearGradient(
+            stops: [
+                .init(color: base.opacity(0.0), location: 0.0),
+                .init(color: base.opacity(opaque ? 0.88 : 0.42), location: 0.36),
+                .init(color: base.opacity(opaque ? 0.98 : 0.92), location: 0.78),
+                .init(color: base, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
     var body: some View {
         dockContainer {
             HStack(spacing: 10) {
@@ -243,15 +259,17 @@ struct FloatingLedgerBottomBar: View {
                         .allowsHitTesting(!controller.isHiddenForKeyboard)
                         .accessibilityHidden(controller.isHiddenForKeyboard)
                 }
-                .frame(height: 54)
+                .frame(height: Self.dockHeight)
                 if let actions, actions.position == .bottom {
                     QuickEntryBar(actions: actions).transition(.opacity)
                 }
             }
             .animation(dockAnimation, value: actions?.position)
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+        .padding(.horizontal, LedgerBarLayout.inset)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .background(bottomBackdropGradient, ignoresSafeAreaEdges: .bottom)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controller.isHiddenForKeyboard)
     }
 
@@ -264,11 +282,11 @@ struct FloatingLedgerBottomBar: View {
         return ZStack(alignment: .leading) {
             Capsule()
                 .fill(accent.opacity(collapsed ? 0 : colorScheme == .dark ? 0.20 : 0.13))
-                .frame(width: geometry.itemWidth, height: 46)
+                .frame(width: geometry.itemWidth, height: 52)
                 .offset(x: geometry.leading(for: selectedTab))
             ForEach(AppTab.allCases) { tab in
                 tabItemButton(for: tab, collapsed: collapsed)
-                    .frame(width: geometry.itemWidth, height: 46)
+                    .frame(width: geometry.itemWidth, height: 52)
                     .contentShape(Rectangle())
                     .offset(x: geometry.leading(for: tab))
                     .opacity(collapsed && tab != selectedTab ? 0 : 1)
@@ -277,7 +295,7 @@ struct FloatingLedgerBottomBar: View {
                     .zIndex(tab == selectedTab ? 1 : 0)
             }
         }
-        .frame(width: geometry.width, height: 54, alignment: .leading)
+        .frame(width: geometry.width, height: Self.dockHeight, alignment: .leading)
         .ledgerGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
         .animation(dockAnimation, value: collapsed)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selectedTab)
@@ -296,14 +314,14 @@ struct FloatingLedgerBottomBar: View {
             ZStack {
                 Image(systemName: tab.systemImage)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
+                    .font(.system(size: 20, weight: isSelected ? .semibold : .medium))
                     .scaleEffect(collapsed && isSelected ? 1.12 : 1)
-                    .offset(y: iconOnly ? 0 : -7)
+                    .offset(y: iconOnly ? 0 : -8)
                 Text(tab.title)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .fixedSize()
                     .opacity(iconOnly ? 0 : 1)
-                    .offset(y: 12)
+                    .offset(y: 13)
             }
             .foregroundStyle(isSelected ? accent : Color.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
