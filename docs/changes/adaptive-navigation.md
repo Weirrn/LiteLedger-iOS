@@ -63,10 +63,23 @@ Data/PreferencesStore.swift 沿用 UserDefaults，pref_quick_entry_position 存 
 - [x] **测试、云端构建与 USB 传输**：更新布局宽度测试并新增 `HeaderScrollState` 滞回单测，通过云端测试与 Release 打包后传入手机 LiveContainer 校验。
 - [ ] 待真机验收 A1 顶栏滚动遮罩、单行紧凑切换、搜索收起胶囊、左筛选与右双联胶囊、深浅色与 5 套主题色表现。
 
+## 比例调优与统计体验升级（2026-12-22，已交付待真机验收）
+
+真机截屏复核显示 A1 顶栏整体风格达标，但 36 pt 顶栏与 54 pt 底栏在大屏上略偏小，且暴露出左筛选三条线渲染发灰、明细汇总卡残留旧版绿眼睛、底栏下方露半截列表文字，以及统计页时间选择器仅支持逐期点击、日视图未连贯成时间轴等问题。
+
+按用户确认的方案一并落地：
+
+- [x] **顶栏与底栏黄金比例**：顶栏视觉控件 36 → 40 pt（顶栏总高 56 pt、A1 顶胶囊 40 × 80 pt / 内嵌 `+` 圆 34 pt、双联操作胶囊 40 × 74 pt、图标 16.5 pt、标题 18 pt）；底栏 54 → 60 pt（收缩圆 60 pt、内选中胶囊 52 pt、图标 20 pt、标签 10.5 pt、底部 A1 胶囊 60 × 106 pt / `+` 圆 48 pt），底栏水平边距 10 → 16 pt 与顶栏、卡片三线对齐，并补底部柔雾渐隐遮罩（列表底距 96 pt）。
+- [x] **真机视觉瑕疵修复**：明细左筛选改用一致 SF Symbol（`line.3.horizontal.decrease`）与显式高对比主色修复发灰；明细汇总卡右上角隐私眼睛改为柔和中性次色（启用隐藏时亮主题色）。
+- [x] **统计直达时间选择器**：点击统计顶栏标题弹出 `AnalyticsPeriodPickerSheet`，内置日/周/月/年切换与对应直达界面（按日带记账圆点的月历、按周点击整行高亮、按月 12 月网格、按年笔数卡片）及快捷胶囊；保留左右横滑顶栏步进 ±1 期并加触觉反馈。
+- [x] **统计「日」视图连贯时间轴**：重构为三列单卡连贯时间轴（左侧 `HH:mm` 刻度、中间上下贯通细线与分类色光晕节点、右侧精简去重流水），标题栏支持点击切换并持久化「从早到晚 / 从晚到早」，空日提供「切换日期」按钮；月日历/周图点开的日详情弹层自动复用。
+- [x] **测试、云端构建与 USB 传输**：补充比例参数、`AnalyticsSeries.offset(to:period:now:)` 与 `sortedTimeline` 单测，云端验证并传手机 LiveContainer。
+- [ ] 待真机验收 40/60 pt 比例、左筛选黑度与底栏柔雾遮罩、统计四周期直达选择器、日视图连贯时间轴与早晚排序。
+
 ## 当前交接
 
-基线 `bce7403` 已推送 `main`，保留工作区原有的三处文档变更（`docs/INDEX.md`、`docs/changes/quick-capture.md`、`docs/features/quick-capture/tasks.md`）。本次共修改 7 个应用 Swift 文件（`FloatingLedgerBottomBar.swift`、`LedgerControls.swift`、`CommonLedgerViews.swift`、`LedgerScreen.swift`、`BudgetAndLoansScreen.swift`、`AnalyticsScreen.swift`、`SettingsScreen.swift`）及 1 个测试文件（`LedgerUndoTests.swift`），未增删工程文件。
+基线 `636c361` 已推送 `main`，保留工作区原有的三处文档变更（`docs/INDEX.md`、`docs/changes/quick-capture.md`、`docs/features/quick-capture/tasks.md`）。本次共修改 6 个应用 Swift 文件（`FloatingLedgerBottomBar.swift`、`LedgerControls.swift`、`LedgerScreen.swift`、`AnalyticsSeries.swift`、`AnalyticsScreen.swift`、`SettingsScreen.swift`）及 1 个测试文件（`LedgerUndoTests.swift`），未增删工程文件。
 
-[云端构建 50965778986](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50965778986)（`macos-15`，2m48s）模拟器执行 40 项单元测试全部通过（含 7 项 `AdaptiveNavigationTests`，新增 `testHeaderScrollCompactHysteresis`），真机 Release 编译打包成功。已校验 ZIP CRC、主程序 `LiteLedger.app`（1.0.0）与 `LiteLedgerWidget.appex`（1.0.0）可执行文件完整。
+[云端构建 50994571429](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50994571429)（`macos-15`，2m46s）模拟器执行 41 项单元测试全部通过（含 8 项 `AdaptiveNavigationTests`，新增 `testAnalyticsPeriodOffsetAndTimelineSorting` 并覆盖新图标与 40/60 pt 比例），真机 Release 编译打包成功。已校验 ZIP CRC、主程序 `LiteLedger.app`（1.0.0）与 `LiteLedgerWidget.appex`（1.0.0）可执行文件完整。
 
-无签名包 `ios/build/LiteLedger-bce7403-unsigned.ipa`（4,966,661 字节，SHA-256 `c536f03018d44cb7d8ecebab008afbf0700476fb840dcb8476481da2e6955129`）已通过 USB 传入手机 LiveContainer（`com.kdt.livecontainer.WJUADXLN7F`）的 `/Documents/LiteLedger-bce7403-unsigned.ipa`，读回逐字节一致。未新增工作区临时文件。下一步请在手机 LiveContainer 导入 `LiteLedger-bce7403-unsigned.ipa` 进行真机体验验收：重点核对向下滚动时状态栏不再撞字、滚过主卡单行紧凑切换手感、明细搜索展开时右上记账胶囊平滑收缩与恢复、顶/底两种模式下的 A1 轻盈胶囊及深浅主题对比度。
+无签名包 `ios/build/LiteLedger-636c361-unsigned.ipa`（5,093,821 字节，SHA-256 `b74a605cb9cabbe6a4653766b679e9958861e77fea599ee641abae83da031c33`）已通过 USB 传入手机 LiveContainer（`com.kdt.livecontainer.WJUADXLN7F`）的 `/Documents/LiteLedger-636c361-unsigned.ipa`，读回逐字节一致。未新增工作区临时文件。下一步请在手机 LiveContainer 导入 `LiteLedger-636c361-unsigned.ipa` 真机验收：重点核对 40 pt 顶栏 / 60 pt 底栏与 16 pt 三线对齐比例、左筛选按钮黑度与底部柔雾渐隐、统计日/周/月/年直达选择器以及日视图连贯时间轴与早晚排序体验。
