@@ -47,7 +47,9 @@ final class BottomBarScrollController {
             return
         }
 
-        let delta = metrics.offsetY - previousY
+        // 仅累计真实内容内的位移，避免弹性回拉被当作第二次手势。
+        let delta = min(metrics.maxOffsetY, max(0, metrics.offsetY))
+            - min(metrics.maxOffsetY, max(0, previousY))
         lastOffsets[tab] = metrics.offsetY
 
         // 顶部安全区：强制展开，防止下拉弹性误收缩
@@ -72,12 +74,13 @@ final class BottomBarScrollController {
         accumulated += delta
         accumulatedDeltas[tab] = accumulated
 
-        if accumulated >= collapseThreshold && !isCollapsed {
-            accumulatedDeltas[tab] = 0
-            setCollapsed(true, force: false)
-        } else if accumulated <= -expandThreshold && isCollapsed {
-            accumulatedDeltas[tab] = 0
-            setCollapsed(false, force: false)
+        let threshold = isCollapsed ? expandThreshold : collapseThreshold
+        let distance = isCollapsed ? -accumulated : accumulated
+        if distance >= threshold {
+            // 冷却期保留累计值；明确反向滑动可直接接续当前弹簧。
+            let old = isCollapsed
+            setCollapsed(!old, force: distance >= threshold * 2)
+            if old != isCollapsed { accumulatedDeltas[tab] = 0 }
         }
     }
 
@@ -124,21 +127,24 @@ struct QuickEntryActions: Sendable {
 
 struct QuickEntryBar: View {
     let actions: QuickEntryActions
+    var width: CGFloat = 100
     @Environment(\.ledgerAccent) private var accent
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var opaque
     @State private var feedback = false
 
     var body: some View {
-        let side: CGFloat = actions.position == .top ? 44 : 50
+        let height: CGFloat = actions.position == .top ? 44 : 50
+        let ink = scheme == .dark ? Color.black : Color.white
         HStack(spacing: 0) {
             Button {
                 feedback.toggle()
                 actions.photo()
             } label: {
-                Image(systemName: "photo.on.rectangle")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: side, height: side).contentShape(Rectangle())
+                Image(systemName: "photo")
+                    .font(.system(size: 19, weight: .medium))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(ink)
+                    .frame(width: width / 2, height: height).contentShape(Rectangle())
             }
             .accessibilityLabel("识图记账")
             .accessibilityHint("轻点选择支付截图，长按打开更多识图方式")
@@ -153,8 +159,10 @@ struct QuickEntryBar: View {
                 actions.record()
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 21, weight: .bold))
-                    .frame(width: side, height: side).contentShape(Rectangle())
+                    .font(.system(size: 23, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(ink)
+                    .frame(width: width / 2, height: height).contentShape(Rectangle())
             }
             .accessibilityLabel("手动记账")
             .accessibilityHint("长按打开快捷记账菜单")
@@ -166,18 +174,27 @@ struct QuickEntryBar: View {
         }
         .fixedSize()
         .buttonStyle(.plain)
-        .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-        .overlay { Rectangle().fill(.primary.opacity(0.24)).frame(width: 1, height: 20).allowsHitTesting(false) }
-        .background {
-            if #available(iOS 26.0, *), !opaque {
-                Capsule().fill(accent).glassEffect(.regular.tint(accent).interactive(), in: Capsule())
-            } else {
-                Capsule().fill(accent.gradient)
-            }
+        .background(accent, in: Capsule())
+        .overlay {
+            Rectangle().fill(ink.opacity(0.32))
+                .frame(width: 0.8, height: height * 0.64)
+                .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75).allowsHitTesting(false) }
-        .shadow(color: accent.opacity(0.23), radius: 7, y: 3)
+        .shadow(color: accent.opacity(actions.position == .top ? 0 : 0.22), radius: 7, y: 3)
         .sensoryFeedback(.selection, trigger: feedback)
+    }
+}
+
+struct NavigationCapsuleLayout {
+    let available: CGFloat
+    let collapsed: Bool
+
+    var width: CGFloat { collapsed ? 54 : max(54, available) }
+    var itemWidth: CGFloat { collapsed ? 46 : (width - 8) / CGFloat(AppTab.allCases.count) }
+
+    func leading(for tab: AppTab) -> CGFloat {
+        let index = AppTab.allCases.firstIndex(of: tab) ?? 0
+        return collapsed ? 4 : 4 + CGFloat(index) * itemWidth
     }
 }
 
@@ -193,30 +210,25 @@ struct FloatingLedgerBottomBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Namespace private var activeTabNamespace
 
     private var dockAnimation: Animation? {
-        reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86)
+        reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.81, blendDuration: 0.12)
     }
 
     var body: some View {
         dockContainer {
-            HStack(spacing: 8) {
-                if !controller.isHiddenForKeyboard {
-                    leftNavigationCapsule
-                        .animation(dockAnimation, value: controller.isCollapsed)
-                        .animation(dockAnimation, value: selectedTab)
+            HStack(spacing: 10) {
+                GeometryReader { proxy in
+                    navigationCapsule(available: proxy.size.width)
+                        .opacity(controller.isHiddenForKeyboard ? 0 : 1)
+                        .allowsHitTesting(!controller.isHiddenForKeyboard)
+                        .accessibilityHidden(controller.isHiddenForKeyboard)
                 }
-                if controller.isCollapsed || controller.isHiddenForKeyboard {
-                    Spacer(minLength: 0)
-                }
+                .frame(height: 54)
                 if let actions, actions.position == .bottom {
-                    QuickEntryBar(actions: actions)
-                        .transition(.opacity)
+                    QuickEntryBar(actions: actions).transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-            .animation(dockAnimation, value: controller.isCollapsed)
             .animation(dockAnimation, value: actions?.position)
         }
         .padding(.horizontal, 10)
@@ -226,71 +238,60 @@ struct FloatingLedgerBottomBar: View {
 
     // MARK: - 左侧可收缩导航区域
 
-    private var leftNavigationCapsule: some View {
-        Group {
-            if controller.isCollapsed {
-                Button {
-                    controller.expand()
-                } label: {
-                    Image(systemName: selectedTab.systemImage)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .frame(width: 50, height: 50)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .dockGlassSurface(shape: Circle(), opaque: opaque, interactive: true)
-                .accessibilityLabel("\(selectedTab.title)，展开导航栏")
-                .accessibilityHint("轻点恢复完整底部导航")
-                .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            } else {
-                HStack(spacing: 2) {
-                    ForEach(AppTab.allCases) { tab in
-                        tabItemButton(for: tab)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .dockGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+    // 保留同一个玻璃表面和四个按钮，收缩只改变它们的几何位置和可见度。
+    private func navigationCapsule(available: CGFloat) -> some View {
+        let collapsed = controller.isCollapsed
+        let geometry = NavigationCapsuleLayout(available: available, collapsed: collapsed)
+        return ZStack(alignment: .leading) {
+            Capsule()
+                .fill(accent.opacity(collapsed ? 0 : colorScheme == .dark ? 0.20 : 0.13))
+                .frame(width: geometry.itemWidth, height: 46)
+                .offset(x: geometry.leading(for: selectedTab))
+            ForEach(AppTab.allCases) { tab in
+                tabItemButton(for: tab, collapsed: collapsed)
+                    .frame(width: geometry.itemWidth, height: 46)
+                    .contentShape(Rectangle())
+                    .offset(x: geometry.leading(for: tab))
+                    .opacity(collapsed && tab != selectedTab ? 0 : 1)
+                    .allowsHitTesting(!collapsed || tab == selectedTab)
+                    .accessibilityHidden(collapsed && tab != selectedTab)
+                    .zIndex(tab == selectedTab ? 1 : 0)
             }
         }
+        .frame(width: geometry.width, height: 54, alignment: .leading)
+        .dockGlassSurface(shape: Capsule(), opaque: opaque, interactive: true)
+        .animation(dockAnimation, value: collapsed)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: selectedTab)
     }
 
-    private func tabItemButton(for tab: AppTab) -> some View {
+    private func tabItemButton(for tab: AppTab, collapsed: Bool) -> some View {
         let isSelected = selectedTab == tab
+        let iconOnly = collapsed || dynamicTypeSize.isAccessibilitySize
         return Button {
-            guard selectedTab != tab else { return }
-            selectedTab = tab
+            if collapsed {
+                controller.expand()
+            } else if !isSelected {
+                selectedTab = tab
+            }
         } label: {
-            VStack(spacing: dynamicTypeSize.isAccessibilitySize ? 0 : 2) {
+            ZStack {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 17, weight: isSelected ? .semibold : .medium))
-                    .symbolVariant(isSelected ? .fill : .none)
-                if !dynamicTypeSize.isAccessibilitySize {
-                    Text(tab.title)
-                        .font(.system(size: 10, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 18, weight: isSelected ? .semibold : .medium))
+                    .scaleEffect(collapsed && isSelected ? 1.12 : 1)
+                    .offset(y: iconOnly ? 0 : -7)
+                Text(tab.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .fixedSize()
+                    .opacity(iconOnly ? 0 : 1)
+                    .offset(y: 12)
             }
-            .foregroundStyle(isSelected ? accent : .secondary)
-            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 46)
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(accent.opacity(colorScheme == .dark ? 0.20 : 0.13))
-                        .matchedGeometryEffect(
-                            id: "activeTabHighlight",
-                            in: activeTabNamespace
-                        )
-                }
-            }
-            .contentShape(Capsule())
+            .foregroundStyle(isSelected ? accent : Color.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(tab.title)
+        .accessibilityLabel(collapsed ? "\(tab.title)，展开导航栏" : tab.title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 

@@ -290,14 +290,11 @@ struct QuickRecordToolbarMenu: View {
     let onOpenTemplates: () -> Void
     let onRecordLoan: () -> Void
     let onOpenRecurring: () -> Void
-    let onFilter: () -> Void
-    let hasFilters: Bool
     let hidden: Bool
     let togglePrivacy: () -> Void
 
     var body: some View {
         Menu {
-            Button("高级筛选", systemImage: "line.3.horizontal.decrease.circle", action: onFilter)
             Button(hidden ? "显示金额" : "隐藏金额", systemImage: hidden ? "eye.slash" : "eye", action: togglePrivacy)
             Divider()
             Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: onImportBills)
@@ -305,10 +302,10 @@ struct QuickRecordToolbarMenu: View {
             Button("记借还往来", systemImage: "arrow.left.arrow.right", action: onRecordLoan)
             Button("周期账单管理", systemImage: "calendar.badge.clock", action: onOpenRecurring)
         } label: {
-            Image(systemName: hasFilters ? "line.3.horizontal.decrease.circle.fill" : "ellipsis")
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            LedgerBarIcon(symbol: "ellipsis")
         }
-        .accessibilityLabel("筛选与更多操作")
+        .menuIndicator(.hidden)
+        .accessibilityLabel("更多操作")
     }
 }
 

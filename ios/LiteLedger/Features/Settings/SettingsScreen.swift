@@ -81,7 +81,7 @@ struct SettingsScreen: View {
                     )
                 } label: {
                     SettingsActionRow(
-                        icon: "bolt.badge.automatic.fill",
+                        icon: "bolt.circle.fill",
                         iconColor: .indigo,
                         title: "快捷记账",
                         subtitle: "轻点背面截屏识账、LiveContainer 与规则",
@@ -530,7 +530,7 @@ private struct AppearanceSettingsView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: prefs.quickEntryPosition)
                 .sensoryFeedback(.selection, trigger: prefs.quickEntryPosition)
                 Toggle(isOn: $prefs.collapseNavigationOnScroll) {
-                    SettingsToggleLabel(icon: "rectangle.compress.vertical", iconColor: accent,
+                    SettingsToggleLabel(icon: "arrow.up.and.down", iconColor: accent,
                                         title: "滚动时收起导航栏", subtitle: "浏览内容时自动缩小底部导航栏")
                 }
             }

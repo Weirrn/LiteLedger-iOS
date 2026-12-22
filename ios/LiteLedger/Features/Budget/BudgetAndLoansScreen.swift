@@ -102,8 +102,7 @@ struct BudgetAndLoansScreen: View {
                 preferences.privacyBlurEnabled.toggle()
                 ledgerStore.syncWidgetSnapshot()
             } label: {
-                Image(systemName: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
-                    .frame(width: 44, height: 44)
+                LedgerBarIcon(symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye")
             }
             .accessibilityLabel(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额")
         }

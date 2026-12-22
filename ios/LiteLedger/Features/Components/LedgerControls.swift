@@ -84,6 +84,31 @@ struct SummaryBackground: View {
     }
 }
 
+enum LedgerBarLayout {
+    static let control: CGFloat = 44
+    static let height: CGFloat = 56
+    static let inset: CGFloat = 8
+
+    // 留足筛选、搜索、更多及最窄年月的空间。宽屏额外空间优先分给月份。
+    static func entryWidth(in width: CGFloat) -> CGFloat {
+        min(110, max(88, (width - 2 * inset - 3 * control - 84) * 0.5 + 44))
+    }
+}
+
+struct LedgerBarIcon: View {
+    let symbol: String
+    @Environment(\.ledgerAccent) private var accent
+
+    var body: some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.monochrome)
+            .font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(accent)
+            .frame(width: LedgerBarLayout.control, height: LedgerBarLayout.control)
+            .contentShape(Rectangle())
+    }
+}
+
 /// 主页固定工具栏。只有内容区随搜索和统计周期改变，记账按钮始终占用独立宽度。
 private struct AdaptiveHeader<Controls: View>: ViewModifier {
     @Environment(\.quickEntryActions) private var actions
@@ -96,15 +121,19 @@ private struct AdaptiveHeader<Controls: View>: ViewModifier {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                HStack(spacing: 4) {
-                    controls()
-                    if let actions, actions.position == .top {
-                        QuickEntryBar(actions: actions).transition(.opacity)
+                GeometryReader { proxy in
+                    HStack(alignment: .center, spacing: 0) {
+                        controls()
+                        if let actions, actions.position == .top {
+                            QuickEntryBar(actions: actions, width: LedgerBarLayout.entryWidth(in: proxy.size.width))
+                                .transition(.opacity)
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, LedgerBarLayout.inset)
+                    .frame(width: proxy.size.width, height: LedgerBarLayout.height)
                 }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .padding(.horizontal, 10)
+                .frame(height: LedgerBarLayout.height)
                 .background {
                     if opaque { Color(.systemGroupedBackground) } else { Rectangle().fill(.bar) }
                 }
@@ -159,18 +188,21 @@ struct PeriodHeading: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(title)，\(summary.label)，\(amount)")
             } else {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     ViewThatFits(in: .horizontal) {
                         Text(title).fixedSize()
-                        Text(shortTitle)
+                        Text(shortTitle).font(.system(size: 15, weight: .bold))
                     }
-                    .font(.headline)
-                    Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.tint)
+                    .font(.headline.bold())
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .heavy))
+                        .foregroundStyle(.tint)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
             }
         }
+        .foregroundStyle(.primary)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .lineLimit(1)
         .minimumScaleFactor(0.85)

@@ -107,7 +107,7 @@ struct AnalyticsScreen: View {
         .adaptiveHeader {
             if monthOnly {
                 Button { dismiss() } label: {
-                    Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+                    LedgerBarIcon(symbol: "chevron.backward")
                 }.accessibilityLabel("返回年度统计")
             }
             periodMenu(data)
@@ -196,11 +196,9 @@ struct AnalyticsScreen: View {
             preferences.privacyBlurEnabled.toggle()
             ledgerStore.syncWidgetSnapshot()
         } label: {
-            Label(hidden ? "显示金额" : "隐藏金额", systemImage: hidden ? "eye.slash" : "eye")
+            LedgerBarIcon(symbol: hidden ? "eye.slash" : "eye")
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .frame(minWidth: 44, minHeight: 44)
+        .accessibilityLabel(hidden ? "显示金额" : "隐藏金额")
     }
 
     // MARK: - 统一 Hero 总览卡片

@@ -31,6 +31,7 @@ struct TransactionSearchFilter: Equatable, Sendable {
 
 struct LedgerScreen: View {
     @Environment(\.financeColors) private var financeColors
+    @Environment(\.ledgerAccent) private var accent
 
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -204,6 +205,7 @@ struct LedgerScreen: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .adaptiveHeader {
+            filterButton
             if searching {
                 HStack(spacing: 6) {
                     TextField("搜索账单", text: $filter.query)
@@ -211,7 +213,10 @@ struct LedgerScreen: View {
                         .focused($searchFocused)
                         .submitLabel(.search)
                         .onSubmit { searchFocused = false }
-                        .task { searchFocused = true }
+                        .task {
+                            await Task.yield()
+                            if !Task.isCancelled { searchFocused = true }
+                        }
                     if !filter.query.isEmpty {
                         Button { filter.query = "" } label: {
                             Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
@@ -225,29 +230,12 @@ struct LedgerScreen: View {
                 .transition(.opacity)
                 Button {
                     searchFocused = false
-                    showFilterSheet = true
-                } label: {
-                    Image(systemName: filter.hasAdvancedConditions ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                        .frame(width: 44, height: 44)
-                }.accessibilityLabel("高级筛选")
-                Button {
-                    searchFocused = false
                     filter.query = ""
                     searching = false
                 } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                    LedgerBarIcon(symbol: "xmark")
                 }.accessibilityLabel("退出搜索")
             } else {
-                QuickRecordToolbarMenu(
-                    onImportBills: onOpenImportBills,
-                    onOpenTemplates: onOpenTemplates,
-                    onRecordLoan: onOpenLoanRecord,
-                    onOpenRecurring: onOpenRecurring,
-                    onFilter: { showFilterSheet = true },
-                    hasFilters: filter.hasAdvancedConditions,
-                    hidden: preferences.privacyBlurEnabled,
-                    togglePrivacy: togglePrivacy
-                )
                 if filter.isActive {
                     Button("全部月份") { showFilterSheet = true }
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
@@ -257,8 +245,16 @@ struct LedgerScreen: View {
                                                                     hidden: preferences.privacyBlurEnabled) : nil)
                 }
                 Button { searching = true } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                    LedgerBarIcon(symbol: "magnifyingglass")
                 }.accessibilityLabel("搜索账单")
+                QuickRecordToolbarMenu(
+                    onImportBills: onOpenImportBills,
+                    onOpenTemplates: onOpenTemplates,
+                    onRecordLoan: onOpenLoanRecord,
+                    onOpenRecurring: onOpenRecurring,
+                    hidden: preferences.privacyBlurEnabled,
+                    togglePrivacy: togglePrivacy
+                )
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: searching)
@@ -273,6 +269,28 @@ struct LedgerScreen: View {
             .presentationDragIndicator(.visible)
         }
         .sensoryFeedback(.warning, trigger: deleteFeedbackTrigger)
+    }
+
+    private var filterButton: some View {
+        Button {
+            searchFocused = false
+            showFilterSheet = true
+        } label: {
+            VStack(spacing: 3.5) {
+                ForEach([19, 14, 8], id: \.self) { width in
+                    Capsule().fill(accent).frame(width: CGFloat(width), height: 2.3)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+            .overlay {
+                if filter.hasAdvancedConditions { Circle().strokeBorder(accent, lineWidth: 2) }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("高级筛选")
+        .accessibilityValue(filter.hasAdvancedConditions ? "已启用" : "未启用")
     }
 
     // MARK: - 筛选结果汇总条

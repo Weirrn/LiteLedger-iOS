@@ -1,5 +1,6 @@
 import SwiftData
 import XCTest
+import UIKit
 @testable import LiteLedger
 
 final class LedgerUndoTests: XCTestCase {
@@ -96,6 +97,57 @@ final class LedgerUndoTests: XCTestCase {
 }
 
 final class AdaptiveNavigationTests: XCTestCase {
+    @MainActor
+    func testNavigationSymbolsExistOnDevice() async {
+        let names = AppTab.allCases.map(\.systemImage) + [
+            "photo", "plus", "magnifyingglass", "ellipsis", "chevron.down", "eye", "eye.slash",
+            "arrow.up.and.down", "bolt.circle.fill", "xmark", "xmark.circle.fill"
+        ]
+        for name in names {
+            XCTAssertNotNil(UIImage(systemName: name), "缺少图标 \(name)")
+        }
+    }
+
+    func testNavigationWidthsAndCollapsedAlignment() {
+        for width: CGFloat in [320, 375, 390, 402, 430, 440] {
+            let entry = LedgerBarLayout.entryWidth(in: width)
+            XCTAssertGreaterThanOrEqual(entry / 2, 44)
+            XCTAssertGreaterThanOrEqual(width - 2 * LedgerBarLayout.inset - 3 * LedgerBarLayout.control - entry, 84)
+            for available in [width - 20, width - 20 - 100 - 10] {
+                let bar = NavigationCapsuleLayout(available: available, collapsed: false)
+                let small = NavigationCapsuleLayout(available: available, collapsed: true)
+                XCTAssertGreaterThanOrEqual(bar.itemWidth, 44)
+                var edge: CGFloat = 4
+                for tab in AppTab.allCases {
+                    XCTAssertEqual(bar.leading(for: tab), edge)
+                    edge += bar.itemWidth
+                    XCTAssertEqual(small.leading(for: tab) + small.itemWidth / 2, small.width / 2)
+                }
+                XCTAssertEqual(edge, available - 4)
+            }
+        }
+    }
+
+    @MainActor
+    func testStrongReversalRestoresWhileBottomBounceDoesNot() async {
+        let controller = BottomBarScrollController()
+        func scroll(_ y: CGFloat) {
+            controller.handleScroll(tab: .ledger, activeTab: .ledger, metrics: .init(offsetY: y, maxOffsetY: 600))
+        }
+        scroll(0)
+        scroll(180)
+        XCTAssertTrue(controller.isCollapsed)
+        scroll(100)
+        XCTAssertFalse(controller.isCollapsed)
+        scroll(600)
+        XCTAssertTrue(controller.isCollapsed)
+        scroll(680)
+        scroll(590)
+        XCTAssertTrue(controller.isCollapsed)
+        scroll(500)
+        XCTAssertFalse(controller.isCollapsed)
+    }
+
     @MainActor
     func testNavigationPreferencesUpgradeAndReload() async throws {
         let suite = "NavigationTests.\(UUID().uuidString)"

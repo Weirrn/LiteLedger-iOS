@@ -4,7 +4,7 @@
 
 ## 规则与实施方案
 
-复用 RootTabView 的 TabView、各 NavigationStack、日期绑定、ActiveSheet、PhotosPicker、OCR 及快捷指令路径。保留系统二级导航。主列表使用统一安全区工具栏和原有底栏观察器，避免在系统导航栏中挤压触控区。复用 MonthNavigator 和 PeriodNavigator。移除主页面大标题、汇总卡日期、常驻搜索框和底部两个独立圆按钮。改造明细更多菜单，保留所有业务动作。预算无总额时显示已花金额，年度统计显示结余，其他统计跟随收支。搜索或筛选跨月时明确标识范围。
+复用 RootTabView 的 TabView、各 NavigationStack、日期绑定、ActiveSheet、PhotosPicker、OCR 及快捷指令路径。保留系统二级导航。主列表使用统一安全区工具栏和原有底栏观察器，避免在系统导航栏中挤压触控区。复用 MonthNavigator，统计使用周期菜单。移除主页面大标题、汇总卡日期、常驻搜索框和底部两个独立圆按钮。改造明细更多菜单，保留所有业务动作。预算无总额时显示已花金额，年度统计显示结余，其他统计跟随收支。搜索或筛选跨月时明确标识范围。
 
 - [x] PreferencesStore 持久化 quickEntryPosition（bottom 默认，另可 top）、collapseNavigationOnScroll（默认 true），设置增加两张预览和独立开关。
 - [x] 共用一个双区域胶囊，分别打开选图和手记，保留长按。底部模式左侧导航可收缩、右侧定位稳定。顶部模式四项平分底部。
@@ -25,13 +25,13 @@
 
 以下路径相对 ios/LiteLedger。App/RootTabView.swift 统一提供快捷动作，识图直接弹 PhotosPicker，手动记账沿用当前月份默认日期。长按分别提供拍照、识图页和模板、借还、导入。Features/Components/FloatingLedgerBottomBar.swift 的 QuickEntryBar 使用主题色、分隔线、胶囊和独立无障碍标签。顶部每侧 44 pt，底部每侧 50 pt。底部模式胶囊固定右下，左侧四项平分余宽。顶部模式右上常驻，四项平分底部。两种模式都不重建页面。
 
-Features/Components/LedgerControls.swift 的 AdaptiveHeader 通过顶部安全区插入，最小高度 52 pt，水平边距 10 pt。汇总可见比例低于 22% 切到金额，恢复至 55% 切回日期，中间保持，减少动态效果时禁用过渡。隐私开启时用遮挡文本，超支标签也还原中性文案。大额文本优先精确金额，空间不足用紧凑单位，辅助功能保留完整读数。明细低频操作放在 CommonLedgerViews.swift 的菜单内。
+Features/Components/LedgerControls.swift 的 AdaptiveHeader 通过顶部安全区插入，高度 56 pt，水平边距 8 pt。汇总可见比例低于 22% 切到金额，恢复至 55% 切回日期，中间保持，减少动态效果时禁用过渡。隐私开启时用遮挡文本，超支标签也还原中性文案。大额文本优先精确金额，空间不足用紧凑单位，辅助功能保留完整读数。明细低频操作放在 CommonLedgerViews.swift 的菜单内。
 
-底栏沿用 BottomBarScrollController。非当前页、键盘聚焦、关闭收缩时不累计。可滚动量不超过 60 pt 保持展开。向下浏览累计 36 pt 收起，反向 28 pt 展开，方向变化清零，冷却 0.22 秒。顶部 24 pt 展开，底端 24 pt 内抑制回弹。点击图标、切页或变更收缩设置均展开。列表预留 86 pt，底栏收起不改变内容高度。搜索聚焦让出导航，仍可选图、手记。
+底栏沿用 BottomBarScrollController。非当前页、键盘聚焦、关闭收缩时不累计。可滚动量不超过 60 pt 保持展开。向下浏览累计 36 pt 收起，反向 28 pt 展开，方向变化清零。冷却 0.22 秒内保留累计值，明确滑过双倍阈值允许接续弹簧。顶部 24 pt 展开，底端 24 pt 内抑制回弹。点击图标、切页或变更收缩设置均展开。列表预留 86 pt，底栏收起不改变内容高度。搜索聚焦让出导航，仍可选图、手记。
 
 Data/PreferencesStore.swift 沿用 UserDefaults，pref_quick_entry_position 存 bottom/top，pref_collapse_navigation_on_scroll 存布尔值。缺值采用底部与开启。Features/Settings/SettingsScreen.swift 维护预览、主题与开关。只实施 iOS。Android 后续同步逻辑字段、默认值、周期与金额规则、独立开关、收缩方向与恢复、搜索范围、入口及预览语义，采用 Material 3 Expressive 和每侧至少 48 dp 触控区，按平台验证阈值。
 
-## 实测与当前交接
+## 首版实测（3fb2ad3）
 
 2026-12-22，已 fetch 并确认 main 基线 69d0a75。应用代码和三项新增测试已随 3fb2ad3 推送 main。修改上述组件及 Features/Ledger/LedgerScreen.swift、Budget/BudgetAndLoansScreen.swift、Analytics/AnalyticsScreen.swift、Settings/QuickCaptureSettingsView.swift。测试位于 ios/LiteLedgerTests/LedgerUndoTests.swift 中的 AdaptiveNavigationTests。没有增删 Swift 源文件，工程配置保持原样。
 
@@ -39,3 +39,15 @@ Data/PreferencesStore.swift 沿用 UserDefaults，pref_quick_entry_position 存 
 - 已校验 Actions 压缩包摘要、IPA 内部 CRC、LiteLedger 主程序和 LiteLedgerWidget 扩展可执行文件。产物 ios/build/LiteLedger-3fb2ad3-unsigned.ipa 共 4,935,004 字节，SHA-256 为 9cce0a91d6f0b1411f4a2f3bc7b38cecad19dd15a1960d8400113e4a9eee5aed。仅通过 USB 传入 LiveContainer 的 /Documents/LiteLedger-3fb2ad3-unsigned.ipa，读回逐字节一致。未执行导入或安装。
 - 保留工作区原有 docs/INDEX.md 中的快捷自动记账状态变更、docs/changes/quick-capture.md、docs/features/quick-capture/tasks.md 未提交改动，无新增临时文件。
 - 下一步在 LiveContainer 导入后按上面的清单验证。尤其检查列表实测可见比例切换、顶部搜索键盘与胶囊共存、导航滚动流畅性、OCR 及手动保存、深浅主题、小屏和辅助字号。自动化结果不代表这些真机交互已通过。验收后将生效规则归入现有架构文档并更新地图。
+
+## 真机反馈修订（2026-12-22，实施中）
+
+首版反馈为弹性收缩丢失、控件错位及图标缺失。以用户提供的工具栏参考图为准。复用原有颜色、筛选、搜索和记账事件，保持数据与权限不变。
+
+- [x] 明细从左至右为圆底筛选、加粗年月和下拉箭头、搜索、更多、双区胶囊。统一中线，窄屏优先缩短日期，单侧触控宽高至少 44 pt。
+- [x] 底栏保留同一材质表面与选中图标，以左侧为锚点连续伸缩，固定右侧动作。反向滚动、回弹、点按、减少动态效果均需检查。
+- [ ] 补充图标、布局与滚动测试。复核云端编译、手机传输及真机未验收项。
+
+## 当前交接
+
+基线 f35f306，已同步远端。保留三处原有文档变更。已核对 69d0a75 和现有导航结构，已完成 Features/Components、Ledger、Budget、Analytics、Settings 的工具栏和底栏代码。已添加三项测试覆盖符号加载、六种宽度以及快速反向与底端反弹。下一步检查并云端构建。

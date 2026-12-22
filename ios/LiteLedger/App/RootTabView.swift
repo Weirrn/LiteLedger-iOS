@@ -21,7 +21,7 @@ enum AppTab: String, CaseIterable, Hashable, Identifiable, Sendable {
     var systemImage: String {
         switch self {
         case .ledger: return "list.bullet.rectangle"
-        case .budget: return "wallet.bifold"
+        case .budget: return "wallet.pass"
         case .analytics: return "chart.bar"
         case .settings: return "gearshape"
         }
