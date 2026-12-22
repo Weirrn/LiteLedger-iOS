@@ -49,10 +49,24 @@ Data/PreferencesStore.swift 沿用 UserDefaults，pref_quick_entry_position 存 
 - [x] 补充图标、布局与滚动测试，核对云端编译和手机传输。
 - [ ] 待真机核实视觉与触控表现，见下。
 
+## 顶部栏 A1 液态玻璃重设计（2026-12-22，已交付待真机验收）
+
+真机截图暴露出五个问题：顶栏 `.background { Rectangle().fill(.bar) }` 未向顶部安全区延伸导致滚动时内容撞上状态栏时间与信号；`onScrollVisibilityChange` 在 `List` 中未稳定触发紧凑切换；8 pt 顶栏边距与下方 16 pt 卡片错位且预算/统计标题左空漂浮；44 pt 实心绿胶囊与 20/23 pt 裸绿图标体量过重；顶栏通栏语言与底部液态玻璃胶囊割裂。
+
+按用户确认的 **A1 方案** 完成重设计（不改数据模型、备份、权限及工程文件）：
+
+- [x] **顶部防穿帮与渐隐遮罩**：顶栏使用 `.background(LinearGradient(...), ignoresSafeAreaEdges: .top)` 完整覆盖顶部状态栏安全区（0%–58% 实色防撞字，下方柔和渐隐无硬横线），与悬浮液态玻璃控件衔接。
+- [x] **16 pt 统一网格与左对齐**：顶栏水平边距对齐下方卡片 16 pt；明细左侧保留独立 36 pt 液态玻璃筛选圆钮（激活时主题色微染 + 角标点），右侧将搜索与更多收进同一枚 36 pt 液态玻璃双联胶囊；预算、统计、设置标题直接左对齐 16 pt，隐私与返回采用 36 pt 玻璃圆钮。
+- [x] **A1 轻盈双区记账胶囊（顶/底统一）**：外框改用与导航同源的液态玻璃胶囊，左侧中性色识图图标，右侧内嵌主题色同心圆 `+` 主按钮（顶部高 36 pt / 宽 72 pt / 圆 30 pt；底部高 54 pt / 宽 96 pt / 圆 44 pt，与底栏 54 pt 等高），保留所有长按菜单与无障碍语义。
+- [x] **搜索态临时收缩顶栏记账胶囊**：明细进入搜索时，顶部模式临时平滑收起右上角记账胶囊，将空间让给 36 pt 玻璃搜索框与关闭圆钮，退出后恢复。
+- [x] **滚动偏移驱动单行紧凑汇总**：以 `onScrollGeometryChange` 偏移量 + 滞回防抖状态机（`HeaderScrollState`）替代不可靠的 `trackSummary`；滚过主卡后标题平滑切为同基线单行「微缩语义前缀 + 圆润等宽粗体金额 + 柔和下拉箭头」（超支显警示红、隐私模式保持中性遮挡）。
+- [x] **测试、云端构建与 USB 传输**：更新布局宽度测试并新增 `HeaderScrollState` 滞回单测，通过云端测试与 Release 打包后传入手机 LiveContainer 校验。
+- [ ] 待真机验收 A1 顶栏滚动遮罩、单行紧凑切换、搜索收起胶囊、左筛选与右双联胶囊、深浅色与 5 套主题色表现。
+
 ## 当前交接
 
-基线 f35f306，已同步远端。保留三处原有文档变更。已核对 69d0a75 和现有导航结构，已完成 Features/Components、Ledger、Budget、Analytics、Settings 的工具栏和底栏代码。已添加三项测试覆盖符号加载、六种宽度以及快速反向与底端反弹。源码 d0e269d 已推送 main。9 个 Swift 文件静态解析与 git diff --check 通过。[云端构建 50958932573](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50958932573) 模拟器执行 39 项测试，含 6 项导航测试，零失败。真机 Release 打包成功，主应用和 Widget 可执行文件已核对。
+基线 `bce7403` 已推送 `main`，保留工作区原有的三处文档变更（`docs/INDEX.md`、`docs/changes/quick-capture.md`、`docs/features/quick-capture/tasks.md`）。本次共修改 7 个应用 Swift 文件（`FloatingLedgerBottomBar.swift`、`LedgerControls.swift`、`CommonLedgerViews.swift`、`LedgerScreen.swift`、`BudgetAndLoansScreen.swift`、`AnalyticsScreen.swift`、`SettingsScreen.swift`）及 1 个测试文件（`LedgerUndoTests.swift`），未增删工程文件。
 
-改版后筛选直接打开原筛选表，三道线用原生胶囊绘制。搜索和更多保持独立 44 pt 热区。图像和加号采用明确的单色前景及主题色背景。底栏不再插入占位或切换两棵视图，固定右端并用同一玻璃胶囊和图标连续过渡到 54 pt。关闭系统动画时直接更新。内存绘制 320、375、402 pt 的比例示意核对布局，未获取真机截图。
+[云端构建 50965778986](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50965778986)（`macos-15`，2m48s）模拟器执行 40 项单元测试全部通过（含 7 项 `AdaptiveNavigationTests`，新增 `testHeaderScrollCompactHysteresis`），真机 Release 编译打包成功。已校验 ZIP CRC、主程序 `LiteLedger.app`（1.0.0）与 `LiteLedgerWidget.appex`（1.0.0）可执行文件完整。
 
-ios/build/LiteLedger-d0e269d-unsigned.ipa（4,939,044 字节）已通过 USB 传入 LiveContainer /Documents，逐字节读回一致，SHA-256 为 60bf5b073f15b81c4d94e76989da96f5ec59add5a999325b804ad32127bd6a3d。未导入安装，保留旧包。本次未新增临时文件。下一步在手机核对顶部图标实际可见性、月份对齐、搜索与筛选组合、快速反向滑动、点按展开、深浅主题和减少动态效果。
+无签名包 `ios/build/LiteLedger-bce7403-unsigned.ipa`（4,966,661 字节，SHA-256 `c536f03018d44cb7d8ecebab008afbf0700476fb840dcb8476481da2e6955129`）已通过 USB 传入手机 LiveContainer（`com.kdt.livecontainer.WJUADXLN7F`）的 `/Documents/LiteLedger-bce7403-unsigned.ipa`，读回逐字节一致。未新增工作区临时文件。下一步请在手机 LiveContainer 导入 `LiteLedger-bce7403-unsigned.ipa` 进行真机体验验收：重点核对向下滚动时状态栏不再撞字、滚过主卡单行紧凑切换手感、明细搜索展开时右上记账胶囊平滑收缩与恢复、顶/底两种模式下的 A1 轻盈胶囊及深浅主题对比度。
