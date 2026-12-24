@@ -265,7 +265,7 @@ enum ConflictResolver {
             updatedByDeviceId: winner.updatedByDeviceId,
             payload: .paymentCatalog(merged)
         )
-        return ConflictResolutionOutput(action: .applyRecord(mergedRecord), conflictDraft: nil, needsRebroadcast: false)
+        return ConflictResolutionOutput(action: .applyRecord(mergedRecord), conflictDraft: nil, needsRebroadcast: merged != rp)
     }
 
     // MARK: - 借还余额与状态确定性重算（Golden Vector V3）

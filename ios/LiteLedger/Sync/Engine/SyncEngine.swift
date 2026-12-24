@@ -244,7 +244,12 @@ actor SyncEngine {
             try await repository.wipeLocalDataForCloudOverwrite(newEpoch: inspection.remoteEpoch)
         case .mergeWithCloud, .initializeEmptyCloud:
             try await repository.saveConnection(config: config, spaceId: remoteMeta.spaceId, epoch: inspection.remoteEpoch, enableSync: true)
-            try await repository.enqueueAllLocalRecordsForUpload()
+            let isLocalEmpty = localState.localTransactionCount == 0
+                && localState.localBudgetCount == 0
+                && localState.localLoanCount == 0
+            if !isLocalEmpty {
+                try await repository.enqueueAllLocalRecordsForUpload()
+            }
         }
 
         return try await syncNow(using: provider)

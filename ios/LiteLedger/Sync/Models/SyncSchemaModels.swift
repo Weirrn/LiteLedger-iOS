@@ -60,7 +60,7 @@ final class SyncPendingChangeRecord {
     var hlc: String
     var revision: Int64
     var baseRevision: Int64
-    var isDeleted: Bool
+    var isTombstone: Bool
     var enqueuedAtMs: Int64
     var resolvedConflictIdsRaw: String = ""
 
@@ -70,7 +70,7 @@ final class SyncPendingChangeRecord {
         hlc: String,
         revision: Int64,
         baseRevision: Int64,
-        isDeleted: Bool,
+        isTombstone: Bool,
         enqueuedAtMs: Int64,
         resolvedConflictIds: [String] = []
     ) {
@@ -80,7 +80,7 @@ final class SyncPendingChangeRecord {
         self.hlc = hlc
         self.revision = revision
         self.baseRevision = baseRevision
-        self.isDeleted = isDeleted
+        self.isTombstone = isTombstone
         self.enqueuedAtMs = enqueuedAtMs
         self.resolvedConflictIdsRaw = resolvedConflictIds.joined(separator: ",")
     }

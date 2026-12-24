@@ -314,7 +314,7 @@ final class SyncRepository {
                     hlc: rec.hlc,
                     revision: rec.revision,
                     baseRevision: rec.baseRevision,
-                    isDeleted: rec.isDeleted,
+                    isTombstone: rec.isDeleted,
                     enqueuedAtMs: nowMs
                 )
                 ledgerStore.modelContext.insert(entry)
@@ -344,7 +344,7 @@ final class SyncRepository {
         let pending = ledgerStore.fetchPendingChanges()
         let devId = readState().localDeviceId
         var out: [SyncEntityRecord] = []
-        for entry in pending where !entry.isDeleted {
+        for entry in pending where !entry.isTombstone {
             guard let type = SyncEntityType(rawValue: entry.entityTypeRaw),
                   let rec = loadLocalEntityRecord(type: type, entityId: entry.entityId, fallbackDev: devId),
                   !rec.isDeleted else { continue }
@@ -389,7 +389,7 @@ final class SyncRepository {
                         hlc: refreshed.hlc,
                         revision: refreshed.revision,
                         baseRevision: 0,
-                        isDeleted: false,
+                        isTombstone: false,
                         enqueuedAtMs: nowMs
                     )
                 )
@@ -833,8 +833,9 @@ final class SyncRepository {
                               p.loanUid != nil {
                         touchedLoans = true
                     }
-                    // 若远端获胜且无需回推，则移除本地更旧的 Outbox 条目
-                    if !outcome.needsRebroadcast, hasPending, outcome.conflictDraft == nil {
+                    // 仅当远端严格更新并覆盖了本地且无需回推时，才移除本地更旧的 Outbox 条目
+                    if !outcome.needsRebroadcast, hasPending, outcome.conflictDraft == nil,
+                       winning.updatedByDeviceId != devId {
                         deletePendingChangeIfOlder(key: pendingKey, thanHlc: winning.hlc)
                     } else if outcome.needsRebroadcast {
                         rebroadcastItems.append((entityType, winning.entityId, winning.revision, winning.hlc))
@@ -876,7 +877,7 @@ final class SyncRepository {
                     hlc: item.3,
                     revision: item.2,
                     baseRevision: max(0, item.2 - 1),
-                    isDeleted: false,
+                    isTombstone: false,
                     enqueuedAtMs: nowMs
                 )
                 let key = entry.changeKey
@@ -986,7 +987,7 @@ final class SyncRepository {
             if let existing = try? ledgerStore.modelContext.fetch(FetchDescriptor(predicate: outPred)).first {
                 existing.hlc = nextClock.formatted
                 existing.revision = nextRev
-                existing.isDeleted = finalDeleted
+                existing.isTombstone = finalDeleted
                 existing.enqueuedAtMs = nowMs
                 existing.resolvedConflictIds = Array(Set(existing.resolvedConflictIds + [conflictId]))
             } else {
@@ -996,7 +997,7 @@ final class SyncRepository {
                     hlc: nextClock.formatted,
                     revision: nextRev,
                     baseRevision: nextRev - 1,
-                    isDeleted: finalDeleted,
+                    isTombstone: finalDeleted,
                     enqueuedAtMs: nowMs,
                     resolvedConflictIds: [conflictId]
                 )
@@ -1082,7 +1083,7 @@ final class SyncRepository {
             if let existing = try? ledgerStore.modelContext.fetch(FetchDescriptor(predicate: pred)).first {
                 existing.hlc = nextClock.formatted
                 existing.revision += 1
-                existing.isDeleted = isDeleted
+                existing.isTombstone = isDeleted
                 existing.enqueuedAtMs = nowMs
             } else {
                 let entry = SyncPendingChangeRecord(
@@ -1091,7 +1092,7 @@ final class SyncRepository {
                     hlc: nextClock.formatted,
                     revision: 1,
                     baseRevision: 0,
-                    isDeleted: isDeleted,
+                    isTombstone: isDeleted,
                     enqueuedAtMs: nowMs
                 )
                 ledgerStore.modelContext.insert(entry)
@@ -1126,7 +1127,7 @@ final class SyncRepository {
     private func deletePendingChangeIfOlder(key: String, thanHlc remoteHlc: String) {
         let pred = #Predicate<SyncPendingChangeRecord> { $0.changeKey == key }
         if let entry = try? ledgerStore.modelContext.fetch(FetchDescriptor(predicate: pred)).first,
-           HybridLogicalClock.compareRaw(entry.hlc, remoteHlc) != .orderedDescending {
+           HybridLogicalClock.compareRaw(entry.hlc, remoteHlc) == .orderedAscending {
             ledgerStore.modelContext.delete(entry)
         }
     }
@@ -1162,17 +1163,17 @@ final class SyncRepository {
                 hlc: entry.hlc.isEmpty ? local.hlc : entry.hlc,
                 revision: max(local.revision, entry.revision),
                 baseRevision: entry.baseRevision,
-                isDeleted: entry.isDeleted || local.isDeleted,
+                isDeleted: entry.isTombstone || local.isDeleted,
                 createdAtMs: local.createdAtMs,
                 updatedAtMs: max(local.updatedAtMs, entry.enqueuedAtMs),
-                deletedAtMs: (entry.isDeleted || local.isDeleted) ? (local.deletedAtMs ?? entry.enqueuedAtMs) : nil,
+                deletedAtMs: (entry.isTombstone || local.isDeleted) ? (local.deletedAtMs ?? entry.enqueuedAtMs) : nil,
                 updatedByDeviceId: local.updatedByDeviceId.isEmpty ? deviceId : local.updatedByDeviceId,
                 resolvedConflictIds: entry.resolvedConflictIds,
                 payload: local.payload
             )
         }
         // 配置类实体被删除后本机已无记录，发送 Tombstone
-        if entry.isDeleted {
+        if entry.isTombstone {
             return SyncEntityRecord(
                 entityType: entityType,
                 entityId: entry.entityId,

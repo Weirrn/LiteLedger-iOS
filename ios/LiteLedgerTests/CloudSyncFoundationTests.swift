@@ -195,7 +195,7 @@ final class CloudSyncFoundationTests: XCTestCase {
             XCTAssertEqual(pending.first?.entityId, uid)
             XCTAssertEqual(pending.first?.revision, 3)
             XCTAssertEqual(pending.first?.baseRevision, 0)
-            XCTAssertEqual(pending.first?.isDeleted, false)
+            XCTAssertEqual(pending.first?.isTombstone, false)
             XCTAssertEqual(mutationCallbackCount, 3)
 
             // 软删除：业务列表消失，底层保留 Tombstone，Outbox 标记 isDeleted = true
@@ -208,7 +208,7 @@ final class CloudSyncFoundationTests: XCTestCase {
 
             pending = store.fetchPendingChanges()
             XCTAssertEqual(pending.count, 1)
-            XCTAssertEqual(pending.first?.isDeleted, true)
+            XCTAssertEqual(pending.first?.isTombstone, true)
             XCTAssertEqual(pending.first?.revision, 4)
 
             // 点击撤销恢复：必须复活原记录，不能触发主键冲突
@@ -220,7 +220,7 @@ final class CloudSyncFoundationTests: XCTestCase {
 
             pending = store.fetchPendingChanges()
             XCTAssertEqual(pending.count, 1)
-            XCTAssertEqual(pending.first?.isDeleted, false)
+            XCTAssertEqual(pending.first?.isTombstone, false)
             XCTAssertEqual(pending.first?.revision, 5)
         }
     }

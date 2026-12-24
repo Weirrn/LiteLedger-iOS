@@ -1075,7 +1075,7 @@ final class LedgerStore {
         if let existing = try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first {
             existing.hlc = hlc
             existing.revision = revision
-            existing.isDeleted = isDeleted
+            existing.isTombstone = isDeleted
             existing.enqueuedAtMs = nowMs
         } else {
             let entry = SyncPendingChangeRecord(
@@ -1084,7 +1084,7 @@ final class LedgerStore {
                 hlc: hlc,
                 revision: revision,
                 baseRevision: baseRevision,
-                isDeleted: isDeleted,
+                isTombstone: isDeleted,
                 enqueuedAtMs: nowMs
             )
             modelContext.insert(entry)

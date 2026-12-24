@@ -66,6 +66,7 @@ final class CloudBackupAndAttachmentTests: XCTestCase {
 
     @MainActor
     private struct Node {
+        let container: ModelContainer
         let suite: String
         let defaults: UserDefaults
         let prefs: PreferencesStore
@@ -94,6 +95,7 @@ final class CloudBackupAndAttachmentTests: XCTestCase {
         let backup = CloudBackupManager(repository: repo, engine: engine, deviceNameProvider: { name })
         let attachments = SyncAttachmentService(repository: repo)
         return Node(
+            container: container,
             suite: suite, defaults: defaults, prefs: prefs, store: store,
             repo: repo, engine: engine, backup: backup, attachments: attachments
         )
