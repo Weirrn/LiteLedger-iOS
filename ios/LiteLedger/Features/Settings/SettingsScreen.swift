@@ -227,8 +227,8 @@ struct SettingsScreen: View {
                         subtitle: syncScheduler.stateSnapshot.isSyncEnabled
                             ? (syncScheduler.stateSnapshot.serverBaseUrl.lowercased().contains("jianguoyun.com") ? "坚果云多设备双向同步" : "自定义 WebDAV 多设备同步")
                             : "坚果云或自建 WebDAV 无感同步",
-                        trailingBadge: syncScheduler.unresolvedConflicts.isEmpty ? nil : "\(syncScheduler.unresolvedConflicts.count) 项冲突",
                         trailingText: syncScheduler.unresolvedConflicts.isEmpty ? syncScheduler.statusSummaryText : nil,
+                        trailingBadge: syncScheduler.unresolvedConflicts.isEmpty ? nil : "\(syncScheduler.unresolvedConflicts.count) 项冲突",
                         showChevron: false
                     )
                 }

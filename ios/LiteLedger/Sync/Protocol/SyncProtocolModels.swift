@@ -443,7 +443,11 @@ struct SyncEntityRecord: Codable, Equatable, Sendable {
         self.updatedByDeviceId = try c.decodeIfPresent(String.self, forKey: .updatedByDeviceId) ?? ""
         self.resolvedConflictIds = try c.decodeIfPresent([String].self, forKey: .resolvedConflictIds) ?? []
 
-        if !c.contains(.payload) || (try c.decodeNil(forKey: .payload)) {
+        if !c.contains(.payload) {
+            self.payload = .deletedEmpty
+            return
+        }
+        if try c.decodeNil(forKey: .payload) {
             self.payload = .deletedEmpty
             return
         }
