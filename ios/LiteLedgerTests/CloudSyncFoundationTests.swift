@@ -250,7 +250,7 @@ final class CloudSyncFoundationTests: XCTestCase {
             var localMutationTriggered = false
             var prefChangeTriggered = false
             store.onLocalDataMutated = { localMutationTriggered = true }
-            store.preferences.onSyncableChange = { _, _ in prefChangeTriggered = true }
+            store.preferences.onSyncableChange = { _, _, _ in prefChangeTriggered = true }
 
             try store.performRemoteSyncMutation {
                 let remoteTx = TransactionRecord(
