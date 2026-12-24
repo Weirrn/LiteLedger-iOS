@@ -24,6 +24,12 @@ struct CloudSyncSettingsView: View {
         }
         .listStyle(.insetGrouped)
         .listSectionSpacing(14)
+        .refreshable {
+            if state.isSyncEnabled {
+                await syncScheduler.syncNow(manual: true)
+                await syncScheduler.refreshConnectedDevices()
+            }
+        }
         .observeBottomBarScroll(for: .settings)
         .toolbar(.hidden, for: .tabBar)
         .toolbar(.visible, for: .navigationBar)
@@ -242,7 +248,7 @@ struct CloudSyncSettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("自动同步")
                         .font(.subheadline.weight(.medium))
-                    Text("启动、切回前台与记账后自动完成同步")
+                    Text("智能低频拉取，记账改动将在退后台或空闲后合并上传")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

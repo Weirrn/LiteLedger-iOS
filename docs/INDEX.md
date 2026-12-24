@@ -25,5 +25,6 @@
 - [账单字段重整](changes/bill-fields.md)：支付渠道、资金来源、商家别名、交易内容与备注分开管理，33 项单测通过，IPA 已传入 LiveContainer，待真机验收。
 - [快捷自动记账](changes/quick-capture.md)：当前状态为「云端构建与 29 项单测通过，IPA 已传至手机，待真机验收」，兼容 LiveContainer 与独立安装的快捷指令截屏识账、4 级智能分类、重复检测与 Bottom Sheet 确认面板；专题文档见 `docs/features/quick-capture/`（[需求](features/quick-capture/requirements.md)、[设计](features/quick-capture/design.md)、[任务](features/quick-capture/tasks.md)、[用例](features/quick-capture/test-cases.md)、[快捷指令教程](features/quick-capture/shortcuts-setup.md)）。
 - [iPhone 记账界面升级](changes/ios-native-ui.md)：当前状态为「云端构建与单测通过，待真机验收」，包含明细/预算/快速记账/撤销与统计分周期改版的实施记录及最新交接点。
-- [首页明细卡、账单详情与编辑录入界面精修](changes/ledger-detail-ui-polish.md)：当前状态为「源码已完成并通过本地静态检查，待构建单测与真机验收」，重构首页月度净支出卡三层视觉层级、优化详情字段排序与精简退款文案，并统一编辑页与记一笔交互体验。
-- [WebDAV 云同步与云备份](changes/cloud-sync.md)：当前状态为「iOS 端 Phase 0–5 全部源码与 20 项单测已完成并通过本地静态检查，待编译单测与真机验收」，采用状态型增量批次 + 不可变周期快照 + 代际恢复方案，支持坚果云与自定义 WebDAV。
+- [首页明细卡、账单详情与编辑录入界面精修](changes/ledger-detail-ui-polish.md)：当前状态为「CI 编译与 67/67 单测通过，IPA 已就绪，待真机验收」，重构首页月度净支出卡三层视觉层级、优化详情字段排序与精简退款文案，并统一编辑页与记一笔交互体验。
+- [预算页卡片重构与视觉打磨](changes/budget-cards-ui-polish.md)：当前状态为「源码已完成并通过本地静态检查，待编译单测与真机验收」，对齐首页明细卡视觉家族，重构月度总预算主卡、分类预算卡片百分比微胶囊与借还往来实时摘要入口卡。
+- [WebDAV 云同步与云备份](changes/cloud-sync.md)：当前状态为「已完成智能低频合包策略与心跳流量瘦身，通过本地静态检查，待提交触发 CI 68 项单测与真机验收」，采用状态型增量批次 + 不可变周期快照 + 代际恢复方案，支持坚果云与自定义 WebDAV。

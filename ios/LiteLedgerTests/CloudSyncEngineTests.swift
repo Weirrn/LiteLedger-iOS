@@ -6,6 +6,7 @@ import XCTest
 private actor MockCloudStorageServer: CloudStorageProvider {
     private var directories: Set<String> = [""]
     private var files: [String: Data] = [:]
+    private(set) var uploadedPaths: [String] = []
     var failNextUploadWith: CloudStorageError? = nil
 
     private func norm(_ path: String) -> String {
@@ -63,6 +64,11 @@ private actor MockCloudStorageServer: CloudStorageProvider {
             directories.insert(String(key[..<slash]))
         }
         files[key] = data
+        uploadedPaths.append(key)
+    }
+
+    func resetUploadLog() {
+        uploadedPaths.removeAll()
     }
 
     func delete(_ relativePath: String) async throws {
@@ -75,6 +81,11 @@ private actor MockCloudStorageServer: CloudStorageProvider {
             directories.insert(String(key[..<slash]))
         }
         files[key] = data
+        uploadedPaths.append(key)
+    }
+
+    func resetUploadLog() {
+        uploadedPaths.removeAll()
     }
 
     func fileNames(in dir: String) -> [String] {
@@ -417,5 +428,54 @@ final class CloudSyncEngineTests: XCTestCase {
         _ = try await devA.engine.syncNow(using: cloud)
         _ = try await devB.engine.syncNow(using: cloud)
         XCTAssertFalse(devB.preferences.customCategories.contains { $0.id == "cat_pet" })
+    }
+
+    // MARK: - 8. 智能低频调度策略与心跳请求瘦身验证
+
+    @MainActor
+    func testLowFrequencyCadencePolicyAndHeartbeatThrottle() async throws {
+        let policy = SyncAutoCadencePolicy()
+        XCTAssertEqual(policy.pullCooldownSeconds, 600)
+        XCTAssertEqual(policy.pendingForegroundCooldownSeconds, 120)
+        XCTAssertEqual(policy.mutationQuietDebounceSeconds, 120)
+        XCTAssertEqual(policy.maxMutationBatchWaitSeconds, 300)
+
+        // 无待同步改动时，10 分钟内切回前台或冷启动不触发自动拉取
+        XCTAssertFalse(policy.shouldTriggerLaunchOrForegroundSync(secondsSinceLastSync: 45, pendingChangeCount: 0))
+        XCTAssertFalse(policy.shouldTriggerLaunchOrForegroundSync(secondsSinceLastSync: 599, pendingChangeCount: 0))
+        XCTAssertTrue(policy.shouldTriggerLaunchOrForegroundSync(secondsSinceLastSync: 600, pendingChangeCount: 0))
+
+        // 存在未传改动时，2 分钟冷却内不频繁打断，满 2 分钟自动补传
+        XCTAssertFalse(policy.shouldTriggerLaunchOrForegroundSync(secondsSinceLastSync: 60, pendingChangeCount: 2))
+        XCTAssertTrue(policy.shouldTriggerLaunchOrForegroundSync(secondsSinceLastSync: 120, pendingChangeCount: 2))
+
+        // 断网恢复：无待传且未过冷却期不发无效请求；有待传或过冷却期立即恢复同步
+        XCTAssertFalse(policy.shouldTriggerNetworkRecoverySync(secondsSinceLastSync: 120, pendingChangeCount: 0))
+        XCTAssertTrue(policy.shouldTriggerNetworkRecoverySync(secondsSinceLastSync: 120, pendingChangeCount: 1))
+        XCTAssertTrue(policy.shouldTriggerNetworkRecoverySync(secondsSinceLastSync: 600, pendingChangeCount: 0))
+
+        // 心跳瘦身：初始化后 60 分钟内推送增量批次，不应重复覆写 devices/*.llbin
+        let cloud = MockCloudStorageServer()
+        let devA = try makeDevice(name: "iPhone-A")
+        defer { devA.cleanup() }
+
+        _ = try await devA.engine.connectAndInitialize(config: testConfig(), strategy: .initializeEmptyCloud, using: cloud)
+        await cloud.resetUploadLog()
+
+        _ = try devA.store.saveManualTransaction(
+            type: .expense, amountCents: 2500, categoryId: "food_dining",
+            paymentMethod: "微信支付", merchant: "面馆", merchantNote: "", timestamp: Date()
+        )
+        _ = try devA.store.saveManualTransaction(
+            type: .expense, amountCents: 1500, categoryId: "transport",
+            paymentMethod: "支付宝", merchant: "地铁", merchantNote: "", timestamp: Date()
+        )
+        let report = try await devA.engine.syncNow(using: cloud)
+        XCTAssertEqual(report.pushedBatches, 1)
+        XCTAssertEqual(report.pushedRecords, 2)
+
+        let uploaded = await cloud.uploadedPaths
+        XCTAssertEqual(uploaded.count, 1, "两笔改动应合并为 1 个 ops 批次上传，且不触发多余设备心跳 PUT")
+        XCTAssertTrue(uploaded[0].hasPrefix("ops/"))
     }
 }

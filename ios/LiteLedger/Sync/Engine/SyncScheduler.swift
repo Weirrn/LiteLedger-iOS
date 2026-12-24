@@ -18,8 +18,38 @@ enum SyncUIPhase: Equatable, Sendable {
     }
 }
 
+/// 智能低频自动同步策略（纯值类型，便于单测与精准控频）
+/// - 切回前台/冷启动冷却 10 分钟，避免频繁切换微信/支付宝查账重复请求；
+/// - 记账改动先原子写入本地 Outbox，退后台时一次性打包成 1 个批次上传，停留前台时安静满 2 分钟（最长 5 分钟）再合并上传。
+struct SyncAutoCadencePolicy: Equatable, Sendable {
+    var launchDelaySeconds: Double = 2.0
+    var pullCooldownSeconds: TimeInterval = 600
+    var pendingForegroundCooldownSeconds: TimeInterval = 120
+    var mutationQuietDebounceSeconds: Double = 120
+    var maxMutationBatchWaitSeconds: TimeInterval = 300
+    var networkRecoveryDelaySeconds: Double = 3.0
+    var autoTriggerDedupSeconds: TimeInterval = 5.0
+
+    func shouldTriggerLaunchOrForegroundSync(
+        secondsSinceLastSync: TimeInterval,
+        pendingChangeCount: Int
+    ) -> Bool {
+        if pendingChangeCount > 0 {
+            return secondsSinceLastSync >= pendingForegroundCooldownSeconds
+        }
+        return secondsSinceLastSync >= pullCooldownSeconds
+    }
+
+    func shouldTriggerNetworkRecoverySync(
+        secondsSinceLastSync: TimeInterval,
+        pendingChangeCount: Int
+    ) -> Bool {
+        pendingChangeCount > 0 || secondsSinceLastSync >= pullCooldownSeconds
+    }
+}
+
 /// 自动同步调度与状态发布中心（@MainActor @Observable）
-/// - 负责启动延迟同步、前后台切换、8 秒防抖、30 秒节流、NWPathMonitor 网络恢复、指数退避、限流冷却与退后台短暂保活。
+/// - 采用智能低频拉取（10 分钟冷却）+ 记账合包上传（退后台立即合包 / 前台安静 2 分钟防抖、最长 5 分钟）+ NWPathMonitor 网络恢复 + 指数退避与限流冷却。
 @MainActor
 @Observable
 final class SyncScheduler {
@@ -28,6 +58,7 @@ final class SyncScheduler {
     let backupManager: CloudBackupManager
     let attachmentService: SyncAttachmentService
     let keyStore: KeychainStore
+    let cadencePolicy: SyncAutoCadencePolicy
 
     var phase: SyncUIPhase = .disconnected
     var stateSnapshot: SyncStateDTO
@@ -42,27 +73,27 @@ final class SyncScheduler {
     // 供单元测试或自定义注入覆盖 WebDAV 工厂
     var providerFactory: ((CloudStorageConfig, String) throws -> any CloudStorageProvider)?
 
+    private var launchSyncTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
     private var activeSyncTask: Task<Void, Never>?
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     private var firstPendingAt: Date?
+    private var lastAutoTriggerAt: Date?
     private var consecutiveFailures: Int = 0
     private var nextAllowedAutoSyncAt: Date?
     private var pathMonitor: NWPathMonitor?
     private let monitorQueue = DispatchQueue(label: "com.liteledger.ios.sync.network", qos: .utility)
     private var wasOffline: Bool = false
 
-    private let debounceSeconds: Double = 8.0
-    private let maxDebounceWaitSeconds: Double = 30.0
-    private let minForegroundIntervalSeconds: Double = 30.0
-
     init(
         ledgerStore: LedgerStore,
         preferences: PreferencesStore,
         keyStore: KeychainStore = .syncShared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        cadencePolicy: SyncAutoCadencePolicy = SyncAutoCadencePolicy()
     ) {
         self.keyStore = keyStore
+        self.cadencePolicy = cadencePolicy
         let repo = SyncRepository(ledgerStore: ledgerStore, preferences: preferences, defaults: defaults)
         self.repository = repo
         let deviceName = UIDevice.current.name
@@ -101,8 +132,17 @@ final class SyncScheduler {
     func triggerLaunchSync() {
         refreshLocalSnapshot()
         guard stateSnapshot.isSyncEnabled, repository.autoSyncEnabled else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+        guard cadencePolicy.shouldTriggerLaunchOrForegroundSync(
+            secondsSinceLastSync: secondsSinceLastSync,
+            pendingChangeCount: stateSnapshot.pendingChangeCount
+        ) else { return }
+        guard allowAutoTriggerNow() else { return }
+
+        launchSyncTask?.cancel()
+        let delay = cadencePolicy.launchDelaySeconds
+        launchSyncTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
             await self?.syncNow(manual: false)
         }
     }
@@ -112,13 +152,20 @@ final class SyncScheduler {
         case .active:
             refreshLocalSnapshot()
             guard stateSnapshot.isSyncEnabled, repository.autoSyncEnabled else { return }
-            let elapsed = secondsSinceLastSync
-            if stateSnapshot.pendingChangeCount > 0 || elapsed >= minForegroundIntervalSeconds {
-                Task { [weak self] in
-                    await self?.syncNow(manual: false)
-                }
+            guard cadencePolicy.shouldTriggerLaunchOrForegroundSync(
+                secondsSinceLastSync: secondsSinceLastSync,
+                pendingChangeCount: stateSnapshot.pendingChangeCount
+            ) else { return }
+            guard allowAutoTriggerNow() else { return }
+
+            launchSyncTask?.cancel()
+            launchSyncTask = nil
+            Task { [weak self] in
+                await self?.syncNow(manual: false)
             }
         case .background:
+            launchSyncTask?.cancel()
+            launchSyncTask = nil
             debounceTask?.cancel()
             debounceTask = nil
             firstPendingAt = nil
@@ -139,12 +186,18 @@ final class SyncScheduler {
         self.isOnWiFi = wifi
         self.wasOffline = !online
 
-        if recovered && stateSnapshot.isSyncEnabled && repository.autoSyncEnabled {
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(3))
-                guard let self, self.isOnline else { return }
-                await self.syncNow(manual: false)
-            }
+        guard recovered, stateSnapshot.isSyncEnabled, repository.autoSyncEnabled else { return }
+        refreshLocalSnapshot()
+        guard cadencePolicy.shouldTriggerNetworkRecoverySync(
+            secondsSinceLastSync: secondsSinceLastSync,
+            pendingChangeCount: stateSnapshot.pendingChangeCount
+        ) else { return }
+
+        let delay = cadencePolicy.networkRecoveryDelaySeconds
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, self.isOnline else { return }
+            await self.syncNow(manual: false)
         }
     }
 
@@ -157,7 +210,7 @@ final class SyncScheduler {
             firstPendingAt = now
         }
         let waited = now.timeIntervalSince(firstPendingAt ?? now)
-        if waited >= maxDebounceWaitSeconds {
+        if waited >= cadencePolicy.maxMutationBatchWaitSeconds {
             debounceTask?.cancel()
             debounceTask = nil
             firstPendingAt = nil
@@ -167,13 +220,24 @@ final class SyncScheduler {
             return
         }
 
+        let quietWait = cadencePolicy.mutationQuietDebounceSeconds
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(self?.debounceSeconds ?? 8.0))
+            try? await Task.sleep(for: .seconds(quietWait))
             guard !Task.isCancelled else { return }
             self?.firstPendingAt = nil
             await self?.syncNow(manual: false)
         }
+    }
+
+    private func allowAutoTriggerNow() -> Bool {
+        if phase.isSyncing { return false }
+        let now = Date()
+        if let last = lastAutoTriggerAt, now.timeIntervalSince(last) < cadencePolicy.autoTriggerDedupSeconds {
+            return false
+        }
+        lastAutoTriggerAt = now
+        return true
     }
 
     private func flushPendingInBackgroundWindow() {
@@ -237,8 +301,13 @@ final class SyncScheduler {
     }
 
     func disconnect(clearPassword: Bool = true) {
+        launchSyncTask?.cancel()
+        launchSyncTask = nil
         debounceTask?.cancel()
+        debounceTask = nil
         activeSyncTask?.cancel()
+        firstPendingAt = nil
+        lastAutoTriggerAt = nil
         try? repository.disconnectCloudSync()
         if clearPassword {
             keyStore.deleteApiKey(for: CloudStorageConfig.passwordKeychainAccount)
@@ -253,6 +322,13 @@ final class SyncScheduler {
     // MARK: - 执行同步
 
     func syncNow(manual: Bool = true) async {
+        if manual {
+            launchSyncTask?.cancel()
+            launchSyncTask = nil
+            debounceTask?.cancel()
+            debounceTask = nil
+            firstPendingAt = nil
+        }
         refreshLocalSnapshot()
         guard stateSnapshot.isSyncEnabled else {
             phase = .disconnected

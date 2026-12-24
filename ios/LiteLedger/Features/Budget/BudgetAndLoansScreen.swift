@@ -6,6 +6,8 @@ enum BudgetSubTab {
 
 struct BudgetAndLoansScreen: View {
     @Environment(\.financeColors) private var financeColors
+    @Environment(\.ledgerAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -77,23 +79,11 @@ struct BudgetAndLoansScreen: View {
         List {
             budgetSections(totals)
             Section {
-                Button {
-                    subTab = .loans
-                } label: {
-                    HStack {
-                        Label("借还往来", systemImage: "arrow.left.arrow.right")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                loanEntryCardRow
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(16)
+        .listSectionSpacing(14)
         .observeBottomBarScroll(for: .budget)
         .observeHeaderScroll($headerScroll, enterCompact: 108, exitCompact: 66)
         .adaptiveHeader(scrolled: headerScroll.isScrolled) {
@@ -277,7 +267,7 @@ struct BudgetAndLoansScreen: View {
             return currentCatLimitMap[cid] != item.monthlyLimitCents
         }
 
-        // 1. 合二为一的「月度总预算主卡」
+        // 1. 与首页明细卡同源的「月度总预算主卡」
         if let totalItem {
             Section {
                 totalBudgetHeroCard(
@@ -287,10 +277,12 @@ struct BudgetAndLoansScreen: View {
                     hasPreviousMonthBudgets: !prevMonthBudgets.isEmpty
                 )
             }
-            .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 14, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+            .listRowBackground(SummaryBackground())
         }
 
         if !configuredCategories.isEmpty || hasCategoryDiffWithPrev {
+            let allocatedTotalCents = configuredCategories.reduce(Int64(0)) { $0 + $1.limitCents }
             Section {
                 ForEach(configuredCategories) { item in
                     configuredCategoryRow(item: item)
@@ -299,9 +291,22 @@ struct BudgetAndLoansScreen: View {
                     Button("沿用上月分类预算", systemImage: "doc.on.doc") {
                         showCopyCategoryBudgetsDialog = true
                     }
+                    .font(.subheadline.weight(.medium))
                 }
             } header: {
-                Text("分类预算")
+                HStack(spacing: 6) {
+                    Text("分类预算")
+                    Spacer(minLength: 8)
+                    if !configuredCategories.isEmpty {
+                        Text("共 \(configuredCategories.count) 项 · 合计 \(Formatters.formatCompactYuan(cents: allocatedTotalCents, privacyBlur: preferences.privacyBlurEnabled))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .textCase(nil)
             }
         }
 
@@ -342,66 +347,167 @@ struct BudgetAndLoansScreen: View {
         let hidden = preferences.privacyBlurEnabled
         let barColor = remaining < 0 ? financeColors.budgetExceeded :
             (totalItem.isWarning || remaining == 0 ? financeColors.budgetWarning : financeColors.budgetHealthy)
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
+        let dotColor: Color = hidden ? accent : barColor
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             if totalItem.isConfigured {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(hidden ? "剩余预算" : remainingTitle(remaining))
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("调整") { editingBudgetItem = totalItem }
-                            .buttonStyle(.borderless)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("调整月度总预算")
+                // 第一层：状态标识 + 主角大金额 + 轻量节奏微胶囊
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Circle()
+                            .fill(dotColor)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(heroBudgetTitle(remaining: remaining, hidden: hidden))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Button {
+                            editingBudgetItem = totalItem
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text("调整")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.055), in: Capsule())
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("调整月度总预算")
                     }
+
                     HeroAmountText(
                         cents: abs(remaining),
                         privacyBlur: hidden,
+                        wholeFont: .system(size: 36, weight: .bold, design: .rounded),
+                        symbolFont: .system(size: 22, weight: .semibold, design: .rounded),
+                        fractionFont: .system(size: 20, weight: .semibold, design: .rounded),
                         color: !hidden && remaining < 0 ? financeColors.budgetExceeded : .primary
                     )
-                    if isViewingCurrentMonth, remaining > 0, let daily = summary.dailyAvailableCents {
-                        Text("剩余 \(summary.daysRemainingIncludingToday) 天 · 日均可用 \(Formatters.formatCompactYuan(cents: daily, privacyBlur: hidden))")
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion || hidden ? nil : .snappy, value: monthKey)
+
+                    if !hidden {
+                        if isViewingCurrentMonth, remaining > 0, let daily = summary.dailyAvailableCents {
+                            budgetStatusPill(
+                                symbol: "calendar",
+                                text: "日均可用 \(Formatters.formatCompactYuan(cents: daily)) · 剩 \(summary.daysRemainingIncludingToday) 天",
+                                tint: barColor
+                            )
+                        } else if remaining < 0 {
+                            let overPct = max(1, Int((totalItem.ratio - 1.0) * 100))
+                            budgetStatusPill(
+                                symbol: "exclamationmark.circle.fill",
+                                text: "已超出总预算 \(overPct)%",
+                                tint: financeColors.budgetExceeded
+                            )
+                        } else if remaining == 0 {
+                            budgetStatusPill(
+                                symbol: "checkmark.circle.fill",
+                                text: "已恰好触达月度限额",
+                                tint: financeColors.budgetWarning
+                            )
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // 第二层：进度条与刻度说明 + 克制收纳的净支出/总预算底槽
                 if !hidden {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 7) {
                         BudgetProgressBar(
                             progress: totalItem.ratio,
                             tint: barColor,
-                            timeMarker: isViewingCurrentMonth ? summary.timeProgressRatio : nil
+                            timeMarker: isViewingCurrentMonth ? summary.timeProgressRatio : nil,
+                            height: 7.5
                         )
-                        HStack {
+                        HStack(spacing: 8) {
                             Text("已用 \(Int(totalItem.ratio * 100))%")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(barColor)
                             Spacer()
                             if isViewingCurrentMonth {
-                                Text("时间进度 \(Int(summary.timeProgressRatio * 100))%")
+                                HStack(spacing: 4) {
+                                    Capsule()
+                                        .fill(Color(.label).opacity(0.42))
+                                        .frame(width: 2, height: 9)
+                                        .accessibilityHidden(true)
+                                    Text("时间进度 \(Int(summary.timeProgressRatio * 100))%")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                     }
                 }
-                layout {
-                    budgetMetricCell(title: "净支出", cents: totalItem.netSpentCents)
-                    budgetMetricCell(title: "总预算", cents: totalItem.limitCents)
+
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 10) {
+                            budgetMetricCell(
+                                title: "净支出",
+                                cents: totalItem.netSpentCents,
+                                footnote: (!hidden && totalItem.refundCents > 0) ? "已抵退款 \(Formatters.formatCompactYuan(cents: totalItem.refundCents))" : nil
+                            )
+                            Divider().opacity(0.6)
+                            budgetMetricCell(title: "月度总预算", cents: totalItem.limitCents)
+                        }
+                    } else {
+                        HStack(alignment: .top, spacing: 0) {
+                            budgetMetricCell(
+                                title: "净支出",
+                                cents: totalItem.netSpentCents,
+                                footnote: (!hidden && totalItem.refundCents > 0) ? "已抵退款 \(Formatters.formatCompactYuan(cents: totalItem.refundCents))" : nil
+                            )
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(width: 0.5, height: 28)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 4)
+                                .accessibilityHidden(true)
+                            budgetMetricCell(title: "月度总预算", cents: totalItem.limitCents)
+                        }
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                // 第三层：直出结论的月底预测条
                 if isViewingCurrentMonth && !hidden {
-                    Divider()
                     forecastDetails(insights)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("月度净支出")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    HeroAmountText(cents: totalItem.netSpentCents, privacyBlur: hidden)
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Circle()
+                                .fill(accent)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                            Text(isViewingCurrentMonth ? "本月净支出" : "\(selectedMonth)月净支出")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        HeroAmountText(
+                            cents: totalItem.netSpentCents,
+                            privacyBlur: hidden,
+                            wholeFont: .system(size: 36, weight: .bold, design: .rounded),
+                            symbolFont: .system(size: 22, weight: .semibold, design: .rounded),
+                            fractionFont: .system(size: 20, weight: .semibold, design: .rounded)
+                        )
+                        Text("设置月度总预算，实时追踪日均可用与消费节奏")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
+
                     HStack(spacing: 10) {
                         Button {
                             editingBudgetItem = totalItem
@@ -437,117 +543,220 @@ struct BudgetAndLoansScreen: View {
         }
     }
 
-    private func remainingTitle(_ remaining: Int64) -> String {
-        if remaining < 0 { return "已超支" }
-        if remaining == 0 { return "预算已用完" }
-        return "剩余预算"
+    private func heroBudgetTitle(remaining: Int64, hidden: Bool) -> String {
+        let prefix = isViewingCurrentMonth ? "本月" : "\(selectedMonth)月"
+        if hidden { return "\(prefix)剩余预算" }
+        if remaining < 0 { return "\(prefix)已超支" }
+        if remaining == 0 { return "\(prefix)预算已用完" }
+        return "\(prefix)剩余预算"
+    }
+
+    private func budgetStatusPill(symbol: String, text: String, tint: Color) -> some View {
+        HStack(spacing: 4.5) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+            Text(text)
+                .font(.caption2.weight(.medium))
+                .monospacedDigit()
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 4)
+        .background(tint.opacity(0.11), in: Capsule())
+        .padding(.top, 2)
     }
 
     private func forecastDetails(_ insights: OfflineBudgetInsights) -> some View {
-        DisclosureGroup(isExpanded: $showForecast) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("按本月截至今天的日均净支出推算，预计月底支出 \(Formatters.formatCompactYuan(cents: insights.projectedMonthEndCents))。")
-                if let delta = insights.samePeriodLastMonthDeltaPercent,
-                   let label = LedgerCalculator.formatDeltaLabel(delta: delta, isSamePeriod: true) {
-                    Text(label)
-                }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
-        } label: {
+        let isProjectedOver = (insights.projectedDeltaVsBudgetCents ?? 0) > 0
+        let headline: String = {
             if let delta = insights.projectedDeltaVsBudgetCents, delta > 0 {
-                Label("预计月底超支 \(Formatters.formatCompactYuan(cents: delta))", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(financeColors.budgetWarning)
-            } else {
-                Text("查看月底支出预测")
+                return "按当前节奏，月底预计超支 \(Formatters.formatCompactYuan(cents: delta))"
+            }
+            if insights.projectedMonthEndCents == 0 {
+                return "本月尚未产生支出，记账后自动生成节奏预测"
+            }
+            return "按当前节奏，月底预计支出 \(Formatters.formatCompactYuan(cents: insights.projectedMonthEndCents))"
+        }()
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if reduceMotion {
+                    showForecast.toggle()
+                } else {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        showForecast.toggle()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: isProjectedOver ? "exclamationmark.triangle.fill" : "chart.line.uptrend.xyaxis")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isProjectedOver ? financeColors.budgetWarning : .secondary)
+                    Text(headline)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(isProjectedOver ? financeColors.budgetWarning : .secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showForecast ? 180 : 0))
+                }
+                .padding(.top, 2)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showForecast {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("按本月截至今天的日均净支出推算，预计月底支出 \(Formatters.formatCompactYuan(cents: insights.projectedMonthEndCents))。")
+                    if let delta = insights.samePeriodLastMonthDeltaPercent,
+                       let label = LedgerCalculator.formatDeltaLabel(delta: delta, isSamePeriod: true) {
+                        Text(label)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+                .transition(.opacity)
             }
         }
-        .font(.subheadline.weight(.medium))
     }
 
-    private func budgetMetricCell(title: String, cents: Int64) -> some View {
+    private func budgetMetricCell(title: String, cents: Int64, footnote: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
             Text(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .font(.system(.callout, design: .rounded, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
+            if let footnote {
+                Text(footnote)
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(financeColors.refund)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
     private func configuredCategoryRow(item: CategoryBudgetProgress) -> some View {
-        let barColor: Color = item.netSpentCents > item.limitCents
+        let hidden = preferences.privacyBlurEnabled
+        let isExceeded = item.netSpentCents > item.limitCents
+        let isTight = item.isWarning || item.netSpentCents == item.limitCents
+        let barColor: Color = isExceeded
             ? financeColors.budgetExceeded
-            : (item.isWarning || item.netSpentCents == item.limitCents ? financeColors.budgetWarning : financeColors.budgetHealthy)
+            : (isTight ? financeColors.budgetWarning : financeColors.budgetHealthy)
         let remaining = item.limitCents - item.netSpentCents
+        let remainingTextColor: Color = {
+            if hidden { return .primary }
+            if isExceeded { return financeColors.budgetExceeded }
+            if isTight { return financeColors.budgetWarning }
+            return .primary
+        }()
 
         return Button {
             editingBudgetItem = item
         } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 11) {
                     if let catId = item.categoryId {
                         CategoryIconBadge(
                             category: CategoryCatalog.byId(catId, custom: preferences.customCategories),
-                            size: 36
+                            size: 38
                         )
                     }
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         Text(item.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        if item.refundCents > 0 {
-                            Text("含退款 -\(Formatters.formatCompactYuan(cents: item.refundCents, privacyBlur: preferences.privacyBlurEnabled))")
-                                .font(.caption2)
+                            .lineLimit(1)
+                        if item.refundCents > 0 && !hidden {
+                            Text("含退款 -\(Formatters.formatCompactYuan(cents: item.refundCents))")
+                                .font(.caption2.weight(.medium))
                                 .foregroundStyle(financeColors.refund)
                         }
                     }
 
-                    Spacer(minLength: 6)
-
-                    Text(remaining >= 0 || preferences.privacyBlurEnabled
-                         ? "剩余 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: preferences.privacyBlurEnabled))"
-                         : "超出 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: preferences.privacyBlurEnabled))")
-                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(preferences.privacyBlurEnabled ? Color.primary : barColor)
+                    if !typeSize.isAccessibilitySize {
+                        Spacer(minLength: 6)
+                        categoryStatusSummary(item: item, remaining: remaining, barColor: barColor, textColor: remainingTextColor, hidden: hidden)
+                    }
                 }
 
-                if !preferences.privacyBlurEnabled {
+                if typeSize.isAccessibilitySize {
+                    categoryStatusSummary(item: item, remaining: remaining, barColor: barColor, textColor: remainingTextColor, hidden: hidden)
+                }
+
+                if !hidden {
                     BudgetProgressBar(progress: item.ratio, tint: barColor, height: 6)
                         .accessibilityLabel("\(item.title)预算使用率")
                         .accessibilityValue("\(Int(item.ratio * 100))%")
                 }
 
                 HStack {
-                    Text("已花 \(Formatters.formatCompactYuan(cents: item.netSpentCents, privacyBlur: preferences.privacyBlurEnabled))")
+                    Text("已花 \(Formatters.formatCompactYuan(cents: item.netSpentCents, privacyBlur: hidden))")
                     Spacer()
-                    Text("限额 \(Formatters.formatCompactYuan(cents: item.limitCents, privacyBlur: preferences.privacyBlurEnabled))")
+                    Text("限额 \(Formatters.formatCompactYuan(cents: item.limitCents, privacyBlur: hidden))")
                 }
                 .font(.caption2)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func categoryStatusSummary(
+        item: CategoryBudgetProgress,
+        remaining: Int64,
+        barColor: Color,
+        textColor: Color,
+        hidden: Bool
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(remaining >= 0 || hidden
+                 ? "剩 \(Formatters.formatCompactYuan(cents: remaining, privacyBlur: hidden))"
+                 : "超 \(Formatters.formatCompactYuan(cents: abs(remaining), privacyBlur: hidden))")
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+
+            if !hidden {
+                Text("\(Int(item.ratio * 100))%")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(barColor)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(barColor.opacity(0.12), in: Capsule())
+            }
+        }
+        .layoutPriority(1)
     }
 
     private func unconfiguredCategoryRow(
         item: CategoryBudgetProgress,
         prevMonthLimit: Int64?
     ) -> some View {
-        Button {
+        let hidden = preferences.privacyBlurEnabled
+        return Button {
             editingBudgetItem = item
         } label: {
             HStack(spacing: 10) {
@@ -564,12 +773,12 @@ struct BudgetAndLoansScreen: View {
                         .foregroundStyle(.primary)
 
                     if let prevLimit = prevMonthLimit {
-                        Text("上月预算 \(Formatters.formatCompactYuan(cents: prevLimit, privacyBlur: preferences.privacyBlurEnabled))")
+                        Text("上月预算 \(Formatters.formatCompactYuan(cents: prevLimit, privacyBlur: hidden))")
                             .font(.caption2)
                             .monospacedDigit()
                             .foregroundStyle(.tertiary)
-                    } else if item.refundCents > 0 {
-                        Text("含退款 -\(Formatters.formatCompactYuan(cents: item.refundCents, privacyBlur: preferences.privacyBlurEnabled))")
+                    } else if item.refundCents > 0 && !hidden {
+                        Text("含退款 -\(Formatters.formatCompactYuan(cents: item.refundCents))")
                             .font(.caption2)
                             .foregroundStyle(financeColors.refund)
                     }
@@ -579,18 +788,90 @@ struct BudgetAndLoansScreen: View {
 
                 HStack(spacing: 8) {
                     if item.netSpentCents > 0 {
-                        Text("已花 \(Formatters.formatCompactYuan(cents: item.netSpentCents, privacyBlur: preferences.privacyBlurEnabled))")
+                        Text("已花 \(Formatters.formatCompactYuan(cents: item.netSpentCents, privacyBlur: hidden))")
                             .font(.caption.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
 
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("设预算")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.10), in: Capsule())
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var loanEntryCardRow: some View {
+        let summary = loanSummary
+        let hidden = preferences.privacyBlurEnabled
+        let openTotalCount = summary.openReceivableCount + summary.openPayableCount
+        let subtitle: String = {
+            if openTotalCount == 0 {
+                return "暂无待结清往来"
+            }
+            var parts: [String] = []
+            if summary.openReceivableCount > 0 {
+                parts.append("待收 \(Formatters.formatCompactYuan(cents: summary.totalReceivableCents, privacyBlur: hidden))")
+            }
+            if summary.openPayableCount > 0 {
+                parts.append("待还 \(Formatters.formatCompactYuan(cents: summary.totalPayableCents, privacyBlur: hidden))")
+            }
+            return parts.joined(separator: " · ")
+        }()
+
+        return Button {
+            subTab = .loans
+        } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    Circle()
+                        .fill(financeColors.loan.opacity(0.14))
+                        .frame(width: 36, height: 36)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(financeColors.loan.opacity(0.22), lineWidth: 0.5)
+                        }
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(financeColors.loan)
+                }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text("借还往来")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if openTotalCount > 0 {
+                    Text("\(openTotalCount) 笔")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(financeColors.loan)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(financeColors.loan.opacity(0.12), in: Capsule())
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

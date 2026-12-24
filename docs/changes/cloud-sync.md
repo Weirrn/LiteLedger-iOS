@@ -1,8 +1,8 @@
 # WebDAV 云同步与云备份
 
-状态：iOS 端 Phase 0–5 全部源码与单元测试已完成并通过本地静态检查，待 macOS / GitHub Actions 构建单测与真机验收
+状态：iOS 端 Phase 0–5 全部源码与单元测试已通过 GitHub Actions（iOS 26 SDK / Swift 6）全量编译与 67/67 单测并产出无签名 IPA，待真机安装与坚果云实测验收
 
-基线：`94f4dd3`（2026-12-24）。本变更涉及 SwiftData 数据模型扩展、软删除机制、`LedgerStore` 写入收口、Keychain 凭证管理、WebDAV 同步引擎、独立云备份及设置页新增入口，按项目规范全程留痕。
+基线：`b7c7333`（2026-12-24）。本变更涉及 SwiftData 数据模型扩展、软删除机制、`LedgerStore` 写入收口、Keychain 凭证管理、WebDAV 同步引擎、独立云备份及设置页新增入口，按项目规范全程留痕。
 
 ## 目标与范围
 
@@ -18,6 +18,12 @@
 4. **冲突解决策略**：采用 HLC 混合逻辑时钟 + 分层确定性合并（借还 `remainingCents`/`status` 始终合并后重算；周期账单自动去重）；对于核心财务字段（金额/分类/类型）同改、删改并发冲突、重复导入外部账单与借还超额核销，保留双方完整快照进入待处理冲突队列，**由用户确认后广播收敛**。
 5. **双端节奏**：优先完整做好 iOS 端同步闭环，协议保持严格平台无关 JSON 规范，便于后续 Android 端直接对接。
 6. **兼容边界**：保留现有 Android/iOS 本地 Schema v4 JSON 备份导入导出 100% 兼容；不将任何 WebDAV 密码、AI API Key 或敏感凭据写入 `UserDefaults`、日志或备份文件；不依赖 iOS `BGTaskScheduler` 保障数据安全（兼容 LiveContainer 容器运行环境）。
+7. **自动同步低频与省流策略（2026-12-24 修订）**：
+   - 取消激进的「切回前台 30 秒拉取」与「记账后 8 秒立即同步」，改为**智能低频拉取 + 记账合包上传**：
+     - 启动 / 切回前台冷却拉长至 **10 分钟（600 秒）**；仅距上次同步 ≥ 10 分钟（或存在未上传改动且距上次同步 ≥ 2 分钟）时才静默拉取。短时间切去微信/支付宝查账再回来零网络请求。
+     - 记账/编辑/删除改动写入本地 Outbox 后不再立即发网，而是等待**安静满 2 分钟（120 秒，最长 5 分钟）**或在**切回后台时**将本次会话全部改动合并为 **1 个 `.llbin` 批次**一次性上传。
+     - 断网恢复仅在存在待传改动或距上次同步 ≥ 10 分钟时补同步。
+   - **流量与请求瘦身**：`SyncEngine` 设备心跳间隔从 10 分钟拉长至 **60 分钟**且日常推批次不再强制覆写心跳；按龄周期快照压缩门槛提升至 `ops >= 40`（且满 30 天），单次常规同步约 5–20 KB，月均流量控制在数 MB 内；设置页保持精简，不额外增加「仅 Wi-Fi 自动同步」开关。
 
 ## 分阶段实施清单
 
@@ -62,7 +68,8 @@
 - [x] 实现 `Sync/Attachment/SyncAttachmentService.swift`（内容寻址 `attachments/<prefix>/<sha256>.llbin`、`LLSY` SHA-256 校验、默认关闭、仅 Wi-Fi 限量上传与详情页按需拉取缓存）
 - [x] 在 `CloudSyncSettingsView.swift` 开放「仅 Wi-Fi 同步票据照片」可选开关（默认关闭），并在 `TransactionDetailSheet.swift` / `RootTabView.swift` 实现远端票据照片按需下载卡片
 - [x] 新增 `ios/LiteLedgerTests/CloudBackupAndAttachmentTests.swift`（覆盖单笔恢复与同步不复活未选项、整本恢复 Epoch 广播 + 他端切换保留未同步离线新账、票据照片开关默认关闭/上传幂等/按需下载与篡改拦截）
-- [ ] macOS / GitHub Actions 编译、`LiteLedgerTests` 全量单测及独立坚果云沙盒目录真机验收（含 LiveContainer 与标准安装）
+- [x] GitHub Actions（Run `51536560610`，`macos-15-intel` / iOS 26 SDK）`xcodegen generate`、Swift 6 严格并发编译、`LiteLedgerTests` 全量 67/67 单元测试与 Release 未签名 IPA 打包全部通过
+- [ ] 独立坚果云沙盒目录真机验收（含 LiveContainer 与标准安装）
 
 ## 验收场景及实测
 
@@ -72,16 +79,20 @@
   - Swift 6 严格并发人工审计：全库写入收口在 `LedgerStore`，`actor`（`WebDAVStorageProvider`/`SyncEngine`/`CloudBackupManager`/`SyncAttachmentService`）与 `@MainActor`（`SyncRepository`/`SyncScheduler`）之间仅传递 `Sendable` 值类型；后台保活与 `NWPathMonitor` 均严格主线程隔离。
   - 累计新增 21 项云同步与云备份单元测试（`CloudSyncFoundationTests` 11 项 + `CloudSyncEngineTests` 7 项 + `CloudBackupAndAttachmentTests` 3 项）。
   - 深度代码打磨：修复 `PreferencesStore` 配置实体缺失持久化 HLC 导致跨端被本地默认覆盖的问题；`CloudBackupManager.listBackups` 升级为 `Range: bytes=0-65551` 摘要头极速预览；`WebDAVStorageProvider.ensureDirectory` 增加 `PROPFIND Depth:0` 快速探测；`CloudSyncSetupSheet` 补齐键盘工具栏与同空间重连识别；移除垫付拆分重复提交。
-- **待验证（macOS / GitHub Actions + 真机）**：Windows 无 Xcode，需在 macOS 执行 `xcodegen generate`、Swift 6 严格并发编译、`LiteLedgerTests` 全量单测以及坚果云独立沙盒目录实测。
+- **GitHub Actions CI 构建与全量单测（已通过，Run `51536560610`，提交 `b7c7333`）**：
+  - 环境：`macos-15-intel` + iOS 26 SDK + XcodeGen，耗时 20m1s。
+  - 单元测试：`LiteLedgerTests.xctest` **67/67 全部通过，0 失败**（含 `CloudSyncFoundationTests` 14 项、`CloudSyncEngineTests` 7 项、`CloudBackupAndAttachmentTests` 3 项，以及既有 6 个测试集 43 项）。
+  - 编译与出包：`Build Unsigned Release App (iphoneos)` 通过；未签名 IPA 已下载校验并存放于本地 `ios/build/LiteLedger-b7c7333-unsigned.ipa`（5,950,957 bytes，SHA-256 `7eb8585ac5eef5b3959a67289cc9986521bf1d274431f899f824af8dc8c600a0`，包含主程序 `LiteLedger` 与小组件 `LiteLedgerWidget.appex`）。
+  - CI 暴露并修复的问题（提交 `0188246` / `109d099` / `b7c7333`）：修复 SwiftData `@Model` 自定义属性 `isDeleted` 与 `PersistentModel.isDeleted` 保留属性冲突（更名为 `isSoftDeleted` / `isTombstone`）、`SyncRepository` 本地 Outbox 清理边界、空新设备合并策略跳过空偏好广播及单测内存 `ModelContainer` 生命周期持有。
+- **待验证（真机）**：连接真机推送 IPA 至 LiveContainer 后，在独立坚果云测试目录完成真实网络环境下的首次连接、双端并发同步、冲突确认、云备份与 Epoch 恢复、票据按需下载验收。
 
 ## 当前交接
 
-- 2026-12-24，基线 `94f4dd3`（工作区同时保留上一轮未提交的热力日历与首页/详情/编辑 UI 改动）。
-- Phase 0–5 全部正式变更：
-  - 规范与留痕：`docs/specs/cloud-sync-protocol-v1.md`、`docs/changes/cloud-sync.md`、`docs/INDEX.md`。
-  - 新增核心模块：`Sync/Models/SyncSchemaModels.swift`、`Sync/Protocol/SyncProtocolModels.swift`、`Sync/Codec/SyncEnvelopeCodec.swift`、`Sync/Storage/CloudStorageProvider.swift`、`Sync/Storage/WebDAVStorageProvider.swift`、`Sync/Engine/ConflictResolver.swift`、`Sync/Engine/SyncRepository.swift`、`Sync/Engine/SyncEngine.swift`、`Sync/Engine/SyncScheduler.swift`、`Sync/Backup/CloudBackupManager.swift`、`Sync/Attachment/SyncAttachmentService.swift`。
-  - 新增界面：`Features/Settings/CloudSyncSettingsView.swift`、`Features/Settings/CloudBackupListView.swift`。
-  - 新增单测：`ios/LiteLedgerTests/CloudSyncFoundationTests.swift`、`ios/LiteLedgerTests/CloudSyncEngineTests.swift`、`ios/LiteLedgerTests/CloudBackupAndAttachmentTests.swift`。
-  - 修改文件：`LedgerModels.swift`、`SwiftDataModels.swift`、`LedgerStore.swift`、`BackupManager.swift`、`PreferencesStore.swift`、`ReceiptPhotoStore.swift`、`KeychainStore.swift`、`LiteLedgerApp.swift`、`RootTabView.swift`、`SettingsScreen.swift`、`TransactionDetailSheet.swift`。
-  - 临时验证工具（未追踪）：`.work/webdav-probe.py`。
-- 下一步：在 macOS 或 `.github/workflows/ios-build.yml` 运行 `xcodegen generate`、Swift 6 编译与 `LiteLedgerTests` 全量单测，打包无签名 IPA 装机后用坚果云独立测试目录完成真机验收。
+- 2026-12-24，基线 `b7c7333`，已完成自动同步智能低频重构与流量瘦身（尚未提交）：
+  - `SyncScheduler.swift`：新增 `SyncAutoCadencePolicy`（冷启动/切回前台 10 分钟冷却、有待传改动 2 分钟冷却、记账安静 2 分钟/最长 5 分钟合包、退后台立即打包单批次上传、冷启动防双触发、手动同步自动取消待发队列）。
+  - `SyncEngine.swift`：心跳间隔拉长至 60 分钟且日常推批次不强制覆写心跳；按龄压缩门槛提升至 `ops >= 40`。
+  - `CloudSyncSettingsView.swift`：更新自动同步文案并支持列表下拉刷新手动同步。
+  - `CloudSyncEngineTests.swift`：新增 `testLowFrequencyCadencePolicyAndHeartbeatThrottle` 单元测试。
+- 已验证：全仓库 79 个 Swift 文件 Tree-sitter 静态解析 `ERRORS=0`，`git diff --check` 通过；前序基线 `b7c7333` 在 GitHub Actions Run `51536560610` 67/67 单测通过。
+- 未完成：本轮低频调度改动与预算页重构尚待提交后经 GitHub Actions 编译、跑满 68 项单测并出包真机验收。
+- 下一步：等待用户确认是否提交推送并重新出包推至手机。

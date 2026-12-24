@@ -1,6 +1,6 @@
 # 首页明细卡、账单详情与编辑录入界面精修
 
-状态：源码已完成并通过本地静态检查，待 macOS / GitHub Actions 构建单测与真机验收（决策：1.A 合并支付行 / 2.A 编辑页折叠分类图标网格 / 3.同步打磨记一笔）
+状态：源码已通过 GitHub Actions（iOS 26 SDK / Swift 6）全量编译与 67/67 单测并产出无签名 IPA，待真机界面交互验收（决策：1.A 合并支付行 / 2.A 编辑页折叠分类图标网格 / 3.同步打磨记一笔）
 
 基线：`94f4dd3`（2026-12-24）。本轮聚焦高频核心界面的信息层级、字段排序与视觉打磨，不修改 SwiftData 模型、Android Schema v4 JSON 备份契约、App Group 共享快照、Keychain、权限声明及 `ios/project.yml`（无增删源文件）。
 
@@ -41,14 +41,14 @@
 - [x] 重构 `TransactionDetailSheet.swift` 查看态（头卡、字段重排、别名副行、支付合并行、去重来源、精简退款文案）与编辑态（对齐排序、折叠分类网格、图标对齐轴、最近商家菜单、放弃修改确认）
 - [x] 同步打磨 `RecordEntrySheet.swift` 金额头区、胶囊快捷条、图标对齐与复用 `CategoryIconGridPicker`
 - [x] 使用 `.work/swift-check` Tree-sitter 解析所有 4 个改动 Swift 文件（全部 `has_error=False`）并通过 `git diff --check`
-- [ ] macOS / GitHub Actions 构建、`LiteLedgerTests` 全量单测及真机验收
+- [x] GitHub Actions（Run `51536560610`，提交 `b7c7333`）构建、`LiteLedgerTests` 全量 67/67 单元测试与未签名 IPA 打包通过
+- [ ] 真机界面交互验收
 
 ## 验收场景及实测
 
-### 已完成（Windows 本地静态校验）
+### 已完成（Windows 静态校验 + GitHub Actions CI）
 - Tree-sitter Swift 解析：`TransactionExtraFields.swift`、`LedgerScreen.swift`、`TransactionDetailSheet.swift`、`RecordEntrySheet.swift` 全部 `has_error=False`。
-- `git diff --check`：无空白或合并冲突错误；全库检索确认旧括号退款文案及详情重复来源行已清理，`FundingSourceField` 等公共组件签名向后兼容所有调用点。
-- 说明：Windows 环境无 Xcode，静态语法解析不替代 Swift 6 类型检查、SDK 接口编译及运行时验证。
+- GitHub Actions Run `51536560610`（`macos-15-intel` / iOS 26 SDK，提交 `b7c7333`）：`LiteLedgerTests` 67/67 全部通过，Release iphoneos 编译与未签名 IPA 打包通过，产物已保存至 `ios/build/LiteLedger-b7c7333-unsigned.ipa`。
 
 ### 待实测（macOS 构建 + 真机）
 - 首页月度卡：当月有退款 / 无退款、历史月份、已设预算（健康/预警/超支）/ 未设预算、隐私隐藏、5 套主题、浅色/深色、无障碍大字号。
@@ -58,8 +58,7 @@
 
 ## 当前交接
 
-- 2026-12-24，基线 `94f4dd3`，工作区未提交（同时保留原有未提交的热力日历与文档改动）。
-- 本轮正式改动文件：`ios/LiteLedger/Features/Components/TransactionExtraFields.swift`、`ios/LiteLedger/Features/Ledger/LedgerScreen.swift`、`ios/LiteLedger/Features/Sheets/TransactionDetailSheet.swift`、`ios/LiteLedger/Features/Sheets/RecordEntrySheet.swift`、`docs/changes/ledger-detail-ui-polish.md`、`docs/INDEX.md`（未增删源文件，未改 `ios/project.yml`、数据模型、备份契约、App Group 快照与权限）。
-- 已验证：4 个改动 Swift 文件 Tree-sitter 解析通过、`git diff --check` 通过、调用点兼容性核验通过。
-- 未完成：macOS / `.github/workflows/ios-build.yml` 编译、`LiteLedgerTests` 单测及真机界面交互验收。
-- 下一步：在 macOS 或 GitHub Actions 运行构建与单测并打包无签名 IPA，装入真机按上述清单核验。
+- 2026-12-24，基线 `b7c7333`（已推送至 `origin/main`），GitHub Actions Run `51536560610` 构建与 67/67 单测全绿。
+- 本地已就绪未签名 IPA：`ios/build/LiteLedger-b7c7333-unsigned.ipa`（SHA-256 `7eb8585ac5eef5b3959a67289cc9986521bf1d274431f899f824af8dc8c600a0`）。
+- 未完成：装机后按上述清单完成真机视觉与交互验收。
+- 下一步：用户重新连接 iPhone 后推送 IPA 至 LiveContainer 进行真机体验核验。

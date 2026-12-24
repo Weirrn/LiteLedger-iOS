@@ -58,10 +58,11 @@ actor SyncEngine {
         var maxBatchRecords: Int = 200
         var compactionOpThreshold: Int = 120
         var compactionAgeDays: Int = 30
+        var compactionAgeMinOps: Int = 40
         var opRetentionDaysAfterSnapshot: Int = 14
         var maxOpsBeforeForcePrune: Int = 300
         var retainedSnapshotsCount: Int = 2
-        var heartbeatIntervalMs: Int64 = 10 * 60 * 1000
+        var heartbeatIntervalMs: Int64 = 60 * 60 * 1000
     }
 
     private let repository: SyncRepository
@@ -525,7 +526,7 @@ actor SyncEngine {
         let ageSinceSnapMs = state.lastSnapshotAtMs > 0 ? (nowMs - state.lastSnapshotAtMs) : Int64.max
         let ageThresholdMs = Int64(policy.compactionAgeDays) * 86_400_000
         let shouldCompact = totalOpsAfterPush >= policy.compactionOpThreshold
-            || (totalOpsAfterPush >= 20 && ageSinceSnapMs >= ageThresholdMs)
+            || (totalOpsAfterPush >= policy.compactionAgeMinOps && ageSinceSnapMs >= ageThresholdMs)
 
         var compacted = false
         if shouldCompact {
@@ -538,12 +539,12 @@ actor SyncEngine {
             )
         }
 
-        // 6. 低频设备心跳
+        // 6. 低频设备心跳（每 60 分钟更新一次，日常推送不再强制多发一次 PUT）
         try await sendDeviceHeartbeat(
             using: provider,
             spaceId: state.spaceId,
             epoch: currentEpoch,
-            force: pushedBatches > 0
+            force: false
         )
 
         let finishMs = SyncFileNaming.currentUtcMillis()
