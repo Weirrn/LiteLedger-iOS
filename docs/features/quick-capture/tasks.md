@@ -31,5 +31,5 @@
 - [x] 新增 `ios/LiteLedgerTests/QuickCaptureTests.swift` 覆盖全部核心解析、分类、去重、URL 安全、防重与并发场景
 - [x] Windows 本地 Tree-sitter Swift 全量语法检查（62 个 Swift 文件，0 语法错误）、`git diff --check`、Swift 6 并发与敏感日志审计
 - [x] 更新任务状态与 `docs/changes/quick-capture.md` 当前交接（明确区分已完成与待 macOS/真机验证项）
-- [ ] macOS / GitHub Actions：`xcodegen generate` + `LiteLedgerTests` 全量通过 + 无签名 Release IPA 构建（待云端/macOS 环境执行）
+- [x] macOS / GitHub Actions：`xcodegen generate` + `LiteLedgerTests` 全部 29 项通过（0 失败）+ 无签名 Release IPA 打包与 USB 传机（Run `50258874774` / `50bb75c`）
 - [ ] iPhone 真机与 LiveContainer 实测验收（待设备环境执行）

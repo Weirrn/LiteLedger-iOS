@@ -1,6 +1,6 @@
 # 快捷自动记账（Quick Capture）
 
-状态：源码与单元测试已完成并通过本地静态检查，待 macOS / GitHub Actions 构建单测与真机验收
+状态：云端构建与 29 项单测通过，IPA 已传至手机，待真机与 LiveContainer 实机验收
 
 ## 目标与范围
 
@@ -29,16 +29,12 @@
 - [x] 实现 `QuickCaptureConfirmSheet` 并接入 `RootTabView`、`RecordEntrySheet`、`ReceiptScanSheet`、`LiteLedgerAppIntents`
 - [x] 实现 `QuickCaptureSettingsView` 并更新 `SettingsScreen`
 - [x] 编写 `QuickCaptureTests.swift` 并完成 Windows 静态语法（62 个 Swift 文件，0 错误）与敏感日志/并发审计
-- [ ] macOS / GitHub Actions：`xcodegen generate`、`LiteLedgerTests` 全量单测与无签名 Release IPA 构建
+- [x] macOS / GitHub Actions：`xcodegen generate`、`LiteLedgerTests` 全量单测（29 项全部通过，0 失败）与无签名 Release IPA 构建（[Actions 50258874774](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50258874774)）
 - [ ] iPhone 真机与 LiveContainer 实机验收
 
 ## 当前交接
 
-- 2026-12-18，Git 基线 `ff062a1`（所有改动保留在本地工作区，未自动提交或推送）。
-- **相关文件**：
-  - 新增源码：`Recognition/Capture/{CaptureModels,CaptureRouter,CaptureCoordinator}.swift`、`Recognition/Parser/{TextNormalizer,MerchantCategoryMatcher}.swift`、`Features/Sheets/QuickCaptureConfirmSheet.swift`、`Features/Settings/QuickCaptureSettingsView.swift`、`LiteLedgerTests/QuickCaptureTests.swift`
-  - 修改源码：`App/RootTabView.swift`、`App/AppIntents/LiteLedgerAppIntents.swift`、`Data/PreferencesStore.swift`、`Features/Settings/SettingsScreen.swift`、`Features/Sheets/{RecordEntrySheet,ReceiptScanSheet}.swift`、`Recognition/Models/RecognitionModels.swift`、`Recognition/Orchestrator/RecognitionOrchestrator.swift`、`Recognition/Parser/{BillParser,DuplicateBillDetector}.swift`、`Recognition/AI/OpenAICompatibleClient.swift`
-  - 新增/更新文档：`docs/features/quick-capture/*.md`、`docs/changes/quick-capture.md`、`docs/INDEX.md`
-- **已验证结果**：Windows 本地 Tree-sitter Swift 全量解析 62 个 `.swift` 文件 0 语法错误；`git diff --check` 通过；人工复查 Swift 6 严格并发隔离与敏感日志（无 OCR 原文/单号/卡号/API Key 日志输出）；SwiftData 4 张表与 Android Schema v4 备份格式零改动。
-- **未完成项**：Windows 环境无 Xcode / `xcodegen` / iOS 真机，尚未执行 Swift 6 实际编译、`LiteLedgerTests` 模拟器单测执行、以及 LiveContainer / 真机轻点背面验收。
-- **下一步**：提交或推送到 GitHub 触发 `.github/workflows/ios-build.yml`（或在 macOS 本地执行 `cd ios && xcodegen generate` 并运行 `xcodebuild test`），拿到无签名 Release IPA 后在真机与 LiveContainer 中按 `docs/features/quick-capture/test-cases.md` 完成实机验收。
+- 2026-12-18，基线 `ff062a1`，发布提交 `50bb75c`（经 `173f46f`、`5d4a070`、`80e6dab`、`50bb75c` 已推送至 `origin/main`）。
+- **云端构建与单测实测**：在 `macos-15`（Xcode 26.3 + iOS 26 SDK）运行 [Actions 50258874774](https://github.com/Weirrn/LiteLedger-iOS/actions/runs/50258874774)，`xcodegen generate`、`LiteLedgerTests` 全部 29 项单元测试通过（含新增 `QuickCaptureTests` 12 项，0 失败），真机 Release 构建与无签名 IPA 打包成功。
+- **IPA 产物与手机传输**：本地保存于 `ios/build/LiteLedger-50bb75c-unsigned.ipa`（4,768,530 字节，SHA-256 `6bfb36999b93475663b8129d6cd1317f332bc13e57cd968d8535859261261db9`，未纳入版本控制，已核验含主程序与 `LiteLedgerWidget.appex`）；已通过 USB 传入「“CK”的 iPhone」的 `LiveContainer`（`com.kdt.livecontainer.WJUADXLN7F`）与 `AltLoad`（`com.mirazbakis.altload.WJUADXLN7F`）`/Documents/LiteLedger-50bb75c-unsigned.ipa`，读回比对 SHA-256 完全一致。
+- **下一步**：在手机打开 LiveContainer（或 AltLoad）导入安装 `LiteLedger-50bb75c-unsigned.ipa`，按 [test-cases.md](../features/quick-capture/test-cases.md) 与 [shortcuts-setup.md](../features/quick-capture/shortcuts-setup.md) 完成真机快捷指令、轻点背面、冷/热启动、主题与小屏验收。

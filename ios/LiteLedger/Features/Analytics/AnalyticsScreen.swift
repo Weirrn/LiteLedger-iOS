@@ -465,7 +465,11 @@ struct AnalyticsScreen: View {
                         ) { openDay($0, data) }
                         .id("month-cum-\(offset)-\(type.rawValue)")
                     } else {
-                        AnalyticsCalendar(days: days, color: tint) { openDay($0, data) }
+                        AnalyticsCalendar(
+                            days: days,
+                            color: tint,
+                            emptyLabel: type == .expense ? "无支出" : "无收入"
+                        ) { openDay($0, data) }
                             .id("month-cal-\(offset)-\(type.rawValue)")
                     }
                 }

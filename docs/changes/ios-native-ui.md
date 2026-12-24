@@ -128,3 +128,30 @@
 - 已验证：本地交互式 HTML 预览（`.work/ui-preview/bottom-nav-preview.html`）、静态四联预览图、9 个 Swift 文件静态词法与调用点检查、`git diff --check`。
 - 未完成或受阻：Windows 环境无 Xcode / `xcodegen`，尚未执行编译与 `LiteLedgerTests` 单元测试及真机交互实测。
 - 下一步：确认工作区改动后推送或交由 macOS / `.github/workflows/ios-build.yml` 执行 `xcodegen generate` + 模拟器单测 + 无签名 IPA 构建，随后在真机核对滚动收缩、直选照片识图、统计样式统一与设置页备份状态。
+
+## 月度热力日历视觉与算法优化（2026-12-23）
+
+状态：源码与单元测试已完成并通过本地静态检查，待 macOS / GitHub Actions 构建单测与真机验收（基线 `94f4dd3`）。不修改 SwiftData 模型、Android Schema v4 备份契约、App Group 快照、Keychain、权限与 `ios/project.yml`（无增删源文件）。
+
+### 目标与决策
+
+- **格内金额紧凑规则**（`Formatters.formatCalendarAmount(cents:)`）：去 `¥` 与千分位逗号；绝对值 `< 100` 元保留小数并省略无意义尾随 `0`（如 `71.54`、`8.6`、`4`）；`100 ~ 9999` 元四舍五入取整（如 `235`、`1165`、`1611`）；`>= 10000` 元（含进位）按 `1万` / `1.2万` / `12万` 紧凑展示，消除贴边挤压与字号参差。
+- **抗极值 5 档离散色阶**（`AnalyticsHeatmapScale`）：基于当月非零消费日的 P90 分位上限 + 开方映射切分 1~5 档，避免单日离群大额压扁其余日常起伏；单日记录或全月等额落中档 3；双日差距不足 2 倍最高给 4 档；0 元抵消日与未来日期归 0 档。
+- **深浅色高对比度与 4 态分层**（`AnalyticsCalendar`）：浅色透明度 `[0.11, 0.23, 0.40, 0.60, 0.92]`（第 5 档切纯白字），深色透明度 `[0.13, 0.24, 0.37, 0.52, 0.88]`（第 5 档切深炭黑字），覆盖 5 套主题与退款色；已过无记录日加极浅中性灰底以保持网格连续，未来日期保持透明淡灰；今日暂无记录时下方以「今」稳住重心并配主题描边，今日有记录时高亮边框且在 L5 自动切换高对比描边；点击行为保持直弹当天流水 Sheet。
+- **图例、周末与字号适配**：周末列头用品牌强调色微区分；底部图例严格复用同一套 5 档透明度，并按需附带「无支出/无收入」中性色块与「净退款」退款色块；格子高度收紧至 `44pt`，`>= .xxLarge` 及无障碍大字号自动隐藏格内金额仅展示色块与日期，无障碍朗读保留精确金额。
+
+### 实施与实测
+
+- [x] `ios/LiteLedger/Core/Formatting/Formatters.swift`：新增 `formatCalendarAmount(cents:)`。
+- [x] `ios/LiteLedger/Features/Analytics/AnalyticsSeries.swift`：新增 `AnalyticsHeatmapScale`（Sendable 抗极值 5 档标尺）。
+- [x] `ios/LiteLedger/Features/Analytics/AnalyticsCharts.swift`、`ios/LiteLedger/Features/Analytics/AnalyticsScreen.swift`：重构 `AnalyticsCalendar` 视觉状态、图例与 `emptyLabel` 传参。
+- [x] `ios/LiteLedgerTests/LedgerCalculatorTests.swift`：新增 `testCalendarAmountFormattingKeepsDecimalsUnderHundredAndCompactsLargeValues` 与 `testHeatmapScaleResistsOutliersAndHandlesSparseOrUniformMonths`。
+- [x] 本地静态检查：Tree-sitter Swift 解析全部 5 个改动文件均 `has_error=False`，Python 交叉验证全部热力分档断言通过，`git diff --check` 无空白/冲突错误。
+- [ ] macOS / GitHub Actions 编译、`LiteLedgerTests` 全量单测及真机验收（浅色/深色 × 5 套主题、百元以下小数与大额取整/万元、单日离群大额分布、今日有/无消费、0 元抵消日、净退款日、6 行月份与大字号）。
+
+### 当前交接
+
+- 基线：`94f4dd3`（2026-12-23），工作区未提交；保留原有未提交文档改动（`docs/INDEX.md`、`docs/changes/quick-capture.md`、`docs/features/quick-capture/tasks.md`）与 `.work/` 工具目录，未新增临时文件。
+- 已验证：5 个改动 Swift 文件 Tree-sitter 语法解析通过、单测数学预期交叉核验通过、`git diff --check` 通过。
+- 未完成：Windows 无 Xcode，尚未执行 Swift 6 编译、单测与真机验证。
+- 下一步：在 macOS 或 `.github/workflows/ios-build.yml` 运行构建与 `LiteLedgerTests`，打包 IPA 后真机确认月度热力日历观感与各边界场景。

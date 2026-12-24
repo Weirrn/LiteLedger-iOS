@@ -4,55 +4,166 @@ import SwiftUI
 struct AnalyticsCalendar: View {
     let days: [AnalyticsDay]
     let color: Color
+    var emptyLabel: String = "无记录"
     let open: (Date) -> Void
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.financeColors) private var colors
 
+    private var showInlineAmount: Bool {
+        !size.isAccessibilitySize && size < .xxLarge
+    }
+
+    private var zeroFillColor: Color {
+        Color(.tertiarySystemFill).opacity(colorScheme == .dark ? 0.55 : 0.48)
+    }
+
+    private func fillOpacity(for level: Int) -> Double {
+        let palette: [Double] = colorScheme == .dark
+            ? [0, 0.13, 0.24, 0.37, 0.52, 0.88]
+            : [0, 0.11, 0.23, 0.40, 0.60, 0.92]
+        return palette[min(max(level, 0), 5)]
+    }
+
+    private func cellBackground(for day: AnalyticsDay, level: Int, today: Bool) -> Color {
+        if day.isFuture { return .clear }
+        if level > 0 {
+            let tint = day.cents < 0 ? colors.refund : color
+            return tint.opacity(fillOpacity(for: level))
+        }
+        if today {
+            return color.opacity(colorScheme == .dark ? 0.11 : 0.06)
+        }
+        return zeroFillColor
+    }
+
+    private func dayNumberColor(for day: AnalyticsDay, level: Int, today: Bool) -> Color {
+        if day.isFuture { return Color.secondary.opacity(0.38) }
+        if level == 5 {
+            return colorScheme == .dark ? Color.black.opacity(0.90) : .white
+        }
+        if today && level <= 1 {
+            return color
+        }
+        if !day.hasRecords {
+            return Color.primary.opacity(0.62)
+        }
+        return .primary
+    }
+
+    private func amountTextColor(for day: AnalyticsDay, level: Int) -> Color {
+        if level == 5 {
+            return colorScheme == .dark ? Color.black.opacity(0.76) : Color.white.opacity(0.92)
+        }
+        if day.cents == 0 {
+            return .secondary
+        }
+        return Color.primary.opacity(0.80)
+    }
+
+    private func accessibilityText(for day: AnalyticsDay, today: Bool) -> String {
+        let prefix = today ? "\(day.id)日，今天" : "\(day.id)日"
+        if day.isFuture { return "\(day.id)日，未来" }
+        if !day.hasRecords { return "\(prefix)，\(emptyLabel)" }
+        if day.cents == 0 { return "\(prefix)，净额 ¥0，有收支抵消记录" }
+        return "\(prefix)，\(Formatters.formatCompactYuan(cents: day.cents))"
+    }
+
     var body: some View {
-        let maximum = max(1, days.filter { !$0.isFuture }.map { $0.cents.magnitude }.max() ?? 0)
+        let scale = AnalyticsHeatmapScale(days: days)
         let weekday = Calendar.current.component(.weekday, from: days.first?.date ?? Date())
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 5) {
-            ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { label in
-                Text(label).font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(0..<((weekday + 5) % 7), id: \.self) { _ in Color.clear.frame(height: 1) }
-            ForEach(days) { day in
-                let strength = sqrt(Double(day.cents.magnitude) / Double(maximum))
-                let tint = day.cents < 0 ? colors.refund : color
-                let today = Calendar.current.isDateInToday(day.date)
-                let amount = Formatters.formatCompactYuan(cents: day.cents)
-                Button { open(day.date) } label: {
-                    VStack(spacing: 3) {
-                        Text("\(day.id)").font(.subheadline.weight(today ? .bold : .regular))
-                        if !size.isAccessibilitySize {
-                            Text(day.hasRecords && !day.isFuture ? amount.replacingOccurrences(of: "¥", with: "") : " ")
-                                .font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .foregroundStyle(day.isFuture ? Color.secondary.opacity(0.45) : Color.primary)
-                    .background(tint.opacity(day.hasRecords && !day.isFuture ? 0.08 + strength * 0.42 : 0),
-                                in: RoundedRectangle(cornerRadius: 9))
-                    .overlay {
-                        if today { RoundedRectangle(cornerRadius: 9).stroke(color, lineWidth: 1.5) }
-                    }
-                    .contentShape(Rectangle())
+        let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+        let hasRefundDay = days.contains { !$0.isFuture && $0.cents < 0 }
+        let hasEmptyDay = days.contains { !$0.isFuture && !$0.hasRecords }
+
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+                ForEach(Array(weekdays.enumerated()), id: \.offset) { index, label in
+                    Text(label)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(index >= 5 ? color.opacity(0.82) : Color.secondary)
+                        .padding(.bottom, 2)
                 }
-                .disabled(day.isFuture)
-                .accessibilityLabel("\(day.id)日，\(day.isFuture ? "未来" : day.hasRecords ? amount : "无记录")")
+                ForEach(0..<((weekday + 5) % 7), id: \.self) { _ in Color.clear.frame(height: 1) }
+                ForEach(days) { day in
+                    let level = scale.level(for: day)
+                    let today = Calendar.current.isDateInToday(day.date)
+                    let amountLabel = Formatters.formatCalendarAmount(cents: day.cents)
+                    Button { open(day.date) } label: {
+                        VStack(spacing: 2) {
+                            Text("\(day.id)")
+                                .font(.subheadline.weight(today || level == 5 ? .semibold : .regular))
+                                .foregroundStyle(dayNumberColor(for: day, level: level, today: today))
+                            if showInlineAmount && !day.isFuture {
+                                if day.hasRecords {
+                                    Text(amountLabel)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(amountTextColor(for: day, level: level))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                        .padding(.horizontal, 2)
+                                } else if today {
+                                    Text("今")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(color)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: showInlineAmount ? 44 : 40)
+                        .background(
+                            cellBackground(for: day, level: level, today: today),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
+                        .overlay {
+                            if today {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(
+                                        level == 5
+                                            ? (colorScheme == .dark ? Color.black.opacity(0.35) : Color.white.opacity(0.65))
+                                            : color.opacity(0.85),
+                                        lineWidth: 1.5
+                                    )
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(day.isFuture)
+                    .accessibilityLabel(accessibilityText(for: day, today: today))
+                }
             }
-        }
-        .buttonStyle(.plain)
-        HStack(spacing: 5) {
-            Text("少")
-            ForEach(1...5, id: \.self) { level in
-                RoundedRectangle(cornerRadius: 3).fill(color.opacity(Double(level) / 10)).frame(width: 13, height: 10)
+            .buttonStyle(.plain)
+
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    Text("少")
+                    ForEach(1...5, id: \.self) { level in
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(color.opacity(fillOpacity(for: level)))
+                            .frame(width: 12, height: 9)
+                    }
+                    Text("多")
+                }
+                Spacer(minLength: 4)
+                if hasEmptyDay {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(zeroFillColor)
+                            .frame(width: 10, height: 9)
+                        Text(emptyLabel)
+                    }
+                }
+                if hasRefundDay {
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .fill(colors.refund.opacity(fillOpacity(for: 4)))
+                            .frame(width: 10, height: 9)
+                        Text("净退款")
+                    }
+                }
             }
-            Text("多")
-            Spacer()
-            if days.contains(where: { $0.cents < 0 }) { Text("负数为净退款") }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
-        .font(.caption).foregroundStyle(.secondary)
     }
 }
 

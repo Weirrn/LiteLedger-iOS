@@ -19,8 +19,18 @@ final class TransactionRecord {
     var timestamp: Date
     var sourceRaw: String
     var receiptLocalPath: String?
+    var receiptSha256: String?
     var externalDedupKey: String?
     var tagsRaw: String = ""
+
+    // 云同步元字段（全部带默认值以支持 SwiftData 轻量级自动迁移）
+    var syncCreatedAtMs: Int64 = 0
+    var syncUpdatedAtMs: Int64 = 0
+    var syncHlc: String = ""
+    var syncRevision: Int64 = 0
+    var syncUpdatedByDeviceId: String = ""
+    var isSoftDeleted: Bool = false
+    var deletedAtMs: Int64? = nil
 
     init(
         uid: String = UUID().uuidString,
@@ -39,6 +49,7 @@ final class TransactionRecord {
         timestamp: Date = Date(),
         source: TransactionSource = .manual,
         receiptLocalPath: String? = nil,
+        receiptSha256: String? = nil,
         externalDedupKey: String? = nil,
         tags: [String] = []
     ) {
@@ -58,6 +69,7 @@ final class TransactionRecord {
         self.timestamp = timestamp
         self.sourceRaw = source.rawValue
         self.receiptLocalPath = receiptLocalPath
+        self.receiptSha256 = receiptSha256
         self.externalDedupKey = externalDedupKey
         self.tagsRaw = Self.encodeTags(tags)
     }
@@ -123,6 +135,7 @@ final class TransactionRecord {
             timestamp: timestamp,
             source: source,
             receiptLocalPath: receiptLocalPath,
+            receiptSha256: receiptSha256,
             externalDedupKey: externalDedupKey,
             tags: tags
         )
@@ -135,6 +148,15 @@ final class BudgetRecord {
     var monthKey: String
     var categoryId: String?
     var monthlyLimitCents: Int64
+
+    // 云同步元字段
+    var syncCreatedAtMs: Int64 = 0
+    var syncUpdatedAtMs: Int64 = 0
+    var syncHlc: String = ""
+    var syncRevision: Int64 = 0
+    var syncUpdatedByDeviceId: String = ""
+    var isSoftDeleted: Bool = false
+    var deletedAtMs: Int64? = nil
 
     init(monthKey: String, categoryId: String?, monthlyLimitCents: Int64) {
         self.monthKey = monthKey
@@ -170,6 +192,15 @@ final class LoanRecord {
     var paymentMethod: String
     var linkedExpenseUid: String?
     var statusRaw: String
+
+    // 云同步元字段
+    var syncCreatedAtMs: Int64 = 0
+    var syncUpdatedAtMs: Int64 = 0
+    var syncHlc: String = ""
+    var syncRevision: Int64 = 0
+    var syncUpdatedByDeviceId: String = ""
+    var isSoftDeleted: Bool = false
+    var deletedAtMs: Int64? = nil
 
     init(
         uid: String = UUID().uuidString,
@@ -234,6 +265,15 @@ final class RecurringRuleRecord {
     var dayOfMonth: Int
     var isActive: Bool
     var lastPostedMonth: String?
+
+    // 云同步元字段
+    var syncCreatedAtMs: Int64 = 0
+    var syncUpdatedAtMs: Int64 = 0
+    var syncHlc: String = ""
+    var syncRevision: Int64 = 0
+    var syncUpdatedByDeviceId: String = ""
+    var isSoftDeleted: Bool = false
+    var deletedAtMs: Int64? = nil
 
     init(
         uid: String = UUID().uuidString,

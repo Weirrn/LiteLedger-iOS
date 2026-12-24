@@ -44,6 +44,41 @@ enum Formatters {
         return "\(sign)¥\(wholeStr).\(fracStr)"
     }
 
+    /// 月度热力日历格内紧凑金额（不含 ¥ 与千分位逗号）：
+    /// - 绝对值 < 100 元：保留小数并省略无意义尾随 0（如 71.54、8.6、4）
+    /// - 100 ~ 9999 元：四舍五入取整（如 235、1165、1611）
+    /// - >= 10000 元：万元紧凑格式（如 1万、1.2万、12万）
+    static func formatCalendarAmount(cents: Int64) -> String {
+        if cents == 0 { return "0" }
+        let sign = cents < 0 ? "-" : ""
+        let absCents = cents == Int64.min ? UInt64(Int64.max) + 1 : UInt64(abs(cents))
+
+        if absCents < 10_000 {
+            let whole = absCents / 100
+            let frac = absCents % 100
+            if frac == 0 { return "\(sign)\(whole)" }
+            if frac % 10 == 0 { return "\(sign)\(whole).\(frac / 10)" }
+            let fracStr = frac < 10 ? "0\(frac)" : "\(frac)"
+            return "\(sign)\(whole).\(fracStr)"
+        }
+
+        let roundedYuan = (absCents + 50) / 100
+        if roundedYuan < 10_000 {
+            return "\(sign)\(roundedYuan)"
+        }
+
+        // 万元级：1万~9.9万保留最多 1 位小数，>=10万取整万
+        let tenthsOfWan = (roundedYuan + 500) / 1_000
+        if tenthsOfWan < 100 {
+            let wanWhole = tenthsOfWan / 10
+            let wanFrac = tenthsOfWan % 10
+            if wanFrac == 0 { return "\(sign)\(wanWhole)万" }
+            return "\(sign)\(wanWhole).\(wanFrac)万"
+        }
+        let wholeWan = (roundedYuan + 5_000) / 10_000
+        return "\(sign)\(wholeWan)万"
+    }
+
     /// 精确将用户输入的元字符串转为分（Int64），避免 Double 精度丢失
     static func parseYuanToCents(_ raw: String) -> Int64? {
         let cleaned = raw

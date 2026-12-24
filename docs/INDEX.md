@@ -16,12 +16,14 @@
 
 ## 生效规范（`docs/specs/`）
 
-- 当前尚未建立独立生效规范文档；待活动变更验收通过后，将稳定规则按需合并至 [架构说明](architecture.md) / [开发与验证](development.md) 或新增 `docs/specs/<功能>.md` 并登记于此。
+- [跨平台云同步与云备份协议规范 v1](specs/cloud-sync-protocol-v1.md)：基于坚果云与通用标准 WebDAV 的目录结构、`LLSY` 二进制信封、HLC 逻辑时钟、10 类业务实体协议、冲突解决及代际恢复规范。
 
 ## 活动变更（`docs/changes/`）
 
 - [全局导航与快捷记账](changes/adaptive-navigation.md)：主页工具栏、双区域胶囊和导航收缩偏好。
 
 - [账单字段重整](changes/bill-fields.md)：支付渠道、资金来源、商家别名、交易内容与备注分开管理，33 项单测通过，IPA 已传入 LiveContainer，待真机验收。
-- [快捷自动记账](changes/quick-capture.md)：当前状态为「源码与单测已完成并通过本地静态检查，待构建与真机验收」，兼容 LiveContainer 与独立安装的快捷指令截屏识账、4 级智能分类、重复检测与 Bottom Sheet 确认面板；专题文档见 `docs/features/quick-capture/`（[需求](features/quick-capture/requirements.md)、[设计](features/quick-capture/design.md)、[任务](features/quick-capture/tasks.md)、[用例](features/quick-capture/test-cases.md)、[快捷指令教程](features/quick-capture/shortcuts-setup.md)）。
+- [快捷自动记账](changes/quick-capture.md)：当前状态为「云端构建与 29 项单测通过，IPA 已传至手机，待真机验收」，兼容 LiveContainer 与独立安装的快捷指令截屏识账、4 级智能分类、重复检测与 Bottom Sheet 确认面板；专题文档见 `docs/features/quick-capture/`（[需求](features/quick-capture/requirements.md)、[设计](features/quick-capture/design.md)、[任务](features/quick-capture/tasks.md)、[用例](features/quick-capture/test-cases.md)、[快捷指令教程](features/quick-capture/shortcuts-setup.md)）。
 - [iPhone 记账界面升级](changes/ios-native-ui.md)：当前状态为「云端构建与单测通过，待真机验收」，包含明细/预算/快速记账/撤销与统计分周期改版的实施记录及最新交接点。
+- [首页明细卡、账单详情与编辑录入界面精修](changes/ledger-detail-ui-polish.md)：当前状态为「源码已完成并通过本地静态检查，待构建单测与真机验收」，重构首页月度净支出卡三层视觉层级、优化详情字段排序与精简退款文案，并统一编辑页与记一笔交互体验。
+- [WebDAV 云同步与云备份](changes/cloud-sync.md)：当前状态为「iOS 端 Phase 0–5 全部源码与 20 项单测已完成并通过本地静态检查，待编译单测与真机验收」，采用状态型增量批次 + 不可变周期快照 + 代际恢复方案，支持坚果云与自定义 WebDAV。

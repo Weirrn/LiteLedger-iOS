@@ -30,6 +30,23 @@ final class PreferencesStore {
     }
 
     private let defaults: UserDefaults
+    private var suppressSyncNotification = false
+
+    /// 可同步业务配置发生本地变更时的回调（entityType, entityId, isDeleted）
+    var onSyncableChange: ((SyncEntityType, String, Bool) -> Void)?
+
+    /// 远端同步写入配置时调用，避免触发循环同步
+    func performWithoutSyncNotification(_ work: () -> Void) {
+        let previous = suppressSyncNotification
+        suppressSyncNotification = true
+        defer { suppressSyncNotification = previous }
+        work()
+    }
+
+    private func notifySyncable(_ type: SyncEntityType, entityId: String, isDeleted: Bool = false) {
+        guard !suppressSyncNotification else { return }
+        onSyncableChange?(type, entityId, isDeleted)
+    }
 
     var quickEntryPosition: QuickEntryPosition {
         didSet { defaults.set(quickEntryPosition.rawValue, forKey: Keys.quickEntryPosition) }
@@ -56,15 +73,24 @@ final class PreferencesStore {
     }
 
     var customCategories: [CustomCategoryDef] {
-        didSet { Self.encode(customCategories, forKey: Keys.customCategories, in: defaults) }
+        didSet {
+            Self.encode(customCategories, forKey: Keys.customCategories, in: defaults)
+            notifySyncable(.customCategory, entityId: "batch")
+        }
     }
 
     var fundingSources: [String] {
-        didSet { Self.encode(fundingSources, forKey: Keys.fundingSources, in: defaults) }
+        didSet {
+            Self.encode(fundingSources, forKey: Keys.fundingSources, in: defaults)
+            notifySyncable(.paymentCatalog, entityId: "default")
+        }
     }
 
     var merchantAliases: [String: String] {
-        didSet { Self.encode(merchantAliases, forKey: Keys.merchantAliases, in: defaults) }
+        didSet {
+            Self.encode(merchantAliases, forKey: Keys.merchantAliases, in: defaults)
+            notifySyncable(.merchantAlias, entityId: "batch")
+        }
     }
 
     func merchantName(for raw: String) -> String {
@@ -73,23 +99,38 @@ final class PreferencesStore {
     }
 
     var paymentMethods: [String] {
-        didSet { Self.encode(paymentMethods, forKey: Keys.paymentMethods, in: defaults) }
+        didSet {
+            Self.encode(paymentMethods, forKey: Keys.paymentMethods, in: defaults)
+            notifySyncable(.paymentCatalog, entityId: "default")
+        }
     }
 
     var quickTemplates: [QuickTemplateDef] {
-        didSet { Self.encode(quickTemplates, forKey: Keys.quickTemplates, in: defaults) }
+        didSet {
+            Self.encode(quickTemplates, forKey: Keys.quickTemplates, in: defaults)
+            notifySyncable(.quickTemplate, entityId: "batch")
+        }
     }
 
     var expenseCategoryOrder: [String] {
-        didSet { Self.encode(expenseCategoryOrder, forKey: Keys.expenseCategoryOrder, in: defaults) }
+        didSet {
+            Self.encode(expenseCategoryOrder, forKey: Keys.expenseCategoryOrder, in: defaults)
+            notifySyncable(.categoryOrder, entityId: TransactionType.expense.rawValue)
+        }
     }
 
     var incomeCategoryOrder: [String] {
-        didSet { Self.encode(incomeCategoryOrder, forKey: Keys.incomeCategoryOrder, in: defaults) }
+        didSet {
+            Self.encode(incomeCategoryOrder, forKey: Keys.incomeCategoryOrder, in: defaults)
+            notifySyncable(.categoryOrder, entityId: TransactionType.income.rawValue)
+        }
     }
 
     var billTags: [BillTagDef] {
-        didSet { Self.encode(billTags, forKey: Keys.billTags, in: defaults) }
+        didSet {
+            Self.encode(billTags, forKey: Keys.billTags, in: defaults)
+            notifySyncable(.billTag, entityId: "batch")
+        }
     }
 
     var lastBackupDate: Date? {
@@ -103,7 +144,10 @@ final class PreferencesStore {
     }
 
     var merchantCategoryRules: [MerchantCategoryRule] {
-        didSet { Self.encode(merchantCategoryRules, forKey: Keys.merchantCategoryRules, in: defaults) }
+        didSet {
+            Self.encode(merchantCategoryRules, forKey: Keys.merchantCategoryRules, in: defaults)
+            notifySyncable(.merchantCategoryRule, entityId: "batch")
+        }
     }
 
     var liveContainerLaunchURL: String {
@@ -157,26 +201,36 @@ final class PreferencesStore {
     func addOrUpdateCustomCategory(_ def: CustomCategoryDef) {
         var list = customCategories.filter { $0.id != def.id }
         list.append(def)
-        customCategories = list
+        performWithoutSyncNotification { customCategories = list }
+        notifySyncable(.customCategory, entityId: def.id, isDeleted: false)
     }
 
     func deleteCustomCategory(id: String) {
-        customCategories = customCategories.filter { $0.id != id }
+        performWithoutSyncNotification {
+            customCategories = customCategories.filter { $0.id != id }
+        }
+        notifySyncable(.customCategory, entityId: id, isDeleted: true)
     }
 
     func addOrUpdateBillTag(_ tag: BillTagDef) {
         let clean = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let normalized = BillTagDef(id: tag.id, name: clean, colorHex: tag.colorHex)
-        if let idx = billTags.firstIndex(where: { $0.id == tag.id }) {
-            billTags[idx] = normalized
-        } else if !billTags.contains(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
-            billTags.append(normalized)
+        performWithoutSyncNotification {
+            if let idx = billTags.firstIndex(where: { $0.id == tag.id }) {
+                billTags[idx] = normalized
+            } else if !billTags.contains(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame }) {
+                billTags.append(normalized)
+            }
         }
+        notifySyncable(.billTag, entityId: normalized.id, isDeleted: false)
     }
 
     func deleteBillTag(id: String) {
-        billTags = billTags.filter { $0.id != id }
+        performWithoutSyncNotification {
+            billTags = billTags.filter { $0.id != id }
+        }
+        notifySyncable(.billTag, entityId: id, isDeleted: true)
     }
 
     func tagColor(for name: String) -> Color {
@@ -278,7 +332,14 @@ final class PreferencesStore {
     }
 
     func deleteMerchantCategoryRule(id: String) {
-        merchantCategoryRules = merchantCategoryRules.filter { $0.id != id }
+        let removed = merchantCategoryRules.first { $0.id == id }
+        performWithoutSyncNotification {
+            merchantCategoryRules = merchantCategoryRules.filter { $0.id != id }
+        }
+        if let removed {
+            let entityId = "\(removed.transactionType.rawValue)::\(removed.normalizedMerchant)"
+            notifySyncable(.merchantCategoryRule, entityId: entityId, isDeleted: true)
+        }
     }
 
     private static func encode<T: Encodable>(_ value: T, forKey key: String, in defaults: UserDefaults) {

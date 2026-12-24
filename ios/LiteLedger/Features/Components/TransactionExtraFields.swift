@@ -44,6 +44,106 @@ struct TagFlowLayout: Layout {
     }
 }
 
+/// 可复用的彩色分类图标网格（用于记一笔与编辑账单，统一交互与视觉语言）
+struct CategoryIconGridPicker: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    let categories: [LedgerCategory]
+    @Binding var selection: String
+    @Binding var showAll: Bool
+    var onSelect: (() -> Void)? = nil
+    var onToggleExpand: (() -> Void)? = nil
+
+    private var columnsCount: Int {
+        if typeSize.isAccessibilitySize { return 2 }
+        return typeSize >= .xLarge ? 4 : 5
+    }
+
+    private var visibleCategories: [LedgerCategory] {
+        let capacity = columnsCount * 2
+        guard !showAll, categories.count > capacity else { return categories }
+        var visible = Array(categories.prefix(capacity - 1))
+        if !visible.contains(where: { $0.id == selection }),
+           let selected = categories.first(where: { $0.id == selection }) {
+            visible[visible.count - 1] = selected
+        }
+        return visible
+    }
+
+    var body: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columnsCount),
+            spacing: 8
+        ) {
+            ForEach(visibleCategories) { cat in
+                let isSelected = selection == cat.id
+                Button {
+                    selection = cat.id
+                    onSelect?()
+                } label: {
+                    VStack(spacing: 5) {
+                        CategoryIconBadge(category: cat, size: 36)
+                            .overlay {
+                                if isSelected {
+                                    Circle()
+                                        .strokeBorder(cat.color, lineWidth: 1.8)
+                                        .frame(width: 38, height: 38)
+                                }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(Color(.systemBackground), cat.color)
+                                        .font(.system(size: 14, weight: .bold))
+                                        .offset(x: 2, y: 2)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                        Text(cat.name)
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? .primary : .secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isSelected ? cat.color.opacity(0.09) : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+
+            if categories.count > columnsCount * 2 {
+                Button {
+                    onToggleExpand?()
+                    showAll.toggle()
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: showAll ? "chevron.up" : "ellipsis")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36)
+                            .background(Color(.quaternarySystemFill), in: Circle())
+                        Text(showAll ? "收起" : "更多")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 /// 表单内多选标签区（带快捷管理入口，在新增与编辑账单中复用）
 struct TagSelectionSectionContent: View {
     let preferences: PreferencesStore
@@ -60,15 +160,15 @@ struct TagSelectionSectionContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             if allDisplayTagNames.isEmpty {
                 HStack {
                     Text("暂无标签，可点击右侧新建管理")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("新建标签", action: onOpenManageTags)
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                 }
             } else {
                 let names = allDisplayTagNames
@@ -82,10 +182,10 @@ struct TagSelectionSectionContent: View {
                         Button {
                             toggleTag(tagName)
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .font(.caption2.weight(.bold))
+                                        .font(.system(size: 10, weight: .bold))
                                 } else {
                                     Circle()
                                         .fill(color)
@@ -94,28 +194,46 @@ struct TagSelectionSectionContent: View {
                                 Text(tagName)
                                     .font(.caption.weight(isSelected ? .semibold : .medium))
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
                             .background(
-                                isSelected ? Color.accentColor.opacity(0.14) : Color(.quaternarySystemFill),
+                                isSelected ? color.opacity(0.15) : Color(.quaternarySystemFill),
                                 in: Capsule()
                             )
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                            .frame(minHeight: 44)
+                            .overlay {
+                                if isSelected {
+                                    Capsule()
+                                        .strokeBorder(color.opacity(0.35), lineWidth: 0.75)
+                                }
+                            }
+                            .foregroundStyle(isSelected ? color : Color.secondary)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                     if showAll || visible.count < names.count {
                         Button(showAll ? "收起" : "更多") { showAll.toggle() }
-                            .font(.footnote)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color(.tertiarySystemFill), in: Capsule())
+                            .buttonStyle(.plain)
                     }
-                    Button("管理标签", action: onOpenManageTags)
-                        .font(.footnote)
-                        .frame(minHeight: 44)
-                        .buttonStyle(.borderless)
+                    Button(action: onOpenManageTags) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("管理")
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color.accentColor.opacity(0.10), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -307,13 +425,15 @@ private struct ReceiptCameraPicker: UIViewControllerRepresentable {
 struct FundingSourceField: View {
     @Binding var selection: String
     let sources: [String]
+    var placeholder: String = "资金来源"
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "wallet.bifold")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .frame(width: 22)
-            TextField("资金来源", text: $selection)
+            TextField(placeholder, text: $selection)
                 .accessibilityLabel("资金来源")
             Menu {
                 Button("不填") { selection = "" }
@@ -328,8 +448,10 @@ struct FundingSourceField: View {
                 }
             } label: {
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.subheadline.weight(.medium))
-                    .frame(width: 44, height: 44)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("选择资金来源")
         }

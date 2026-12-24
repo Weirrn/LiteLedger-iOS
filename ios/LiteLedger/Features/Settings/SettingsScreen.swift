@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     let preferences: PreferencesStore
     let themeStore: ThemeStore
     let aiConfigStore: AiConfigStore
+    let syncScheduler: SyncScheduler
     let onOpenAiSettings: () -> Void
     let onOpenCustomCategories: () -> Void
     let onOpenPaymentMethods: () -> Void
@@ -211,8 +212,27 @@ struct SettingsScreen: View {
                 }
             }
 
-            // 7. 数据管理（独立备份与导入导出区）
+            // 7. 数据管理（云同步与本地备份导入导出）
             Section {
+                NavigationLink {
+                    CloudSyncSettingsView(
+                        syncScheduler: syncScheduler,
+                        preferences: preferences
+                    )
+                } label: {
+                    SettingsActionRow(
+                        icon: "icloud.fill",
+                        iconColor: .blue,
+                        title: "云同步（WebDAV）",
+                        subtitle: syncScheduler.stateSnapshot.isSyncEnabled
+                            ? (syncScheduler.stateSnapshot.serverBaseUrl.lowercased().contains("jianguoyun.com") ? "坚果云多设备双向同步" : "自定义 WebDAV 多设备同步")
+                            : "坚果云或自建 WebDAV 无感同步",
+                        trailingBadge: syncScheduler.unresolvedConflicts.isEmpty ? nil : "\(syncScheduler.unresolvedConflicts.count) 项冲突",
+                        trailingText: syncScheduler.unresolvedConflicts.isEmpty ? syncScheduler.statusSummaryText : nil,
+                        showChevron: false
+                    )
+                }
+
                 Button(action: onOpenBillImport) {
                     SettingsActionRow(
                         icon: "tray.and.arrow.down.fill",
@@ -401,7 +421,30 @@ struct SettingsScreen: View {
                 Spacer()
             }
 
-            if let backupDate = preferences.lastBackupDate {
+            if syncScheduler.stateSnapshot.isSyncEnabled {
+                Divider()
+                NavigationLink {
+                    CloudSyncSettingsView(
+                        syncScheduler: syncScheduler,
+                        preferences: preferences
+                    )
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: syncScheduler.unresolvedConflicts.isEmpty ? "checkmark.icloud" : "exclamationmark.icloud")
+                            .foregroundStyle(syncScheduler.unresolvedConflicts.isEmpty ? accent : financeColors.budgetWarning)
+                        Text(cloudSyncProfileLine)
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if let backupDate = preferences.lastBackupDate {
                 Divider()
                 Button {
                     prepareJsonBackupExport()
@@ -422,6 +465,28 @@ struct SettingsScreen: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+    }
+
+    private var cloudSyncProfileLine: String {
+        if !syncScheduler.unresolvedConflicts.isEmpty {
+            return "云同步有 \(syncScheduler.unresolvedConflicts.count) 项冲突待确认"
+        }
+        switch syncScheduler.phase {
+        case .syncing(let text):
+            return text
+        case .authRequired:
+            return "云同步密码已失效，请重新验证"
+        case .rateLimited:
+            return "云同步限流冷却中"
+        case .error:
+            return "云同步遇到问题，轻点查看"
+        case .idle, .disconnected:
+            if syncScheduler.stateSnapshot.lastSyncAtMs > 0 {
+                let d = Date(timeIntervalSince1970: Double(syncScheduler.stateSnapshot.lastSyncAtMs) / 1000.0)
+                return "最近同步于\(formatBackupDate(d))"
+            }
+            return "云同步已开启"
         }
     }
 

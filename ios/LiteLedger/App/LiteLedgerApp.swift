@@ -8,23 +8,24 @@ struct LiteLedgerApp: App {
     @State private var preferencesStore = PreferencesStore()
     @State private var aiConfigStore = AiConfigStore()
     @State private var ledgerStore: LedgerStore
+    @State private var syncScheduler: SyncScheduler
 
     init() {
-        let schema = Schema([
-            TransactionRecord.self,
-            BudgetRecord.self,
-            LoanRecord.self,
-            RecurringRuleRecord.self
-        ])
+        let schema = LedgerSchema.makeSchema(includeSync: true)
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        SwiftDataMigrationGuard.backupStoreBeforeSchemaUpgradeIfNeeded(storeURL: config.url, targetSchemaVersion: 2)
         do {
             let modelContainer = try ModelContainer(for: schema, configurations: [config])
+            SwiftDataMigrationGuard.markSchemaUpgraded(version: 2)
             self.container = modelContainer
             let prefs = PreferencesStore()
+            let store = LedgerStore(modelContext: modelContainer.mainContext, preferences: prefs)
+            let scheduler = SyncScheduler(ledgerStore: store, preferences: prefs)
             _preferencesStore = State(initialValue: prefs)
-            _ledgerStore = State(initialValue: LedgerStore(modelContext: modelContainer.mainContext, preferences: prefs))
+            _ledgerStore = State(initialValue: store)
+            _syncScheduler = State(initialValue: scheduler)
         } catch {
-            fatalError("无法初始化 SwiftData 容器: \(error)")
+            fatalError("无法初始化 SwiftData 容器（已保留迁移前备份）: \(error)")
         }
     }
 
@@ -34,7 +35,8 @@ struct LiteLedgerApp: App {
                 themeStore: themeStore,
                 preferencesStore: preferencesStore,
                 aiConfigStore: aiConfigStore,
-                ledgerStore: ledgerStore
+                ledgerStore: ledgerStore,
+                syncScheduler: syncScheduler
             )
             .modelContainer(container)
         }
@@ -43,10 +45,12 @@ struct LiteLedgerApp: App {
 
 private struct RootThemeContainer: View {
     @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.scenePhase) private var scenePhase
     let themeStore: ThemeStore
     let preferencesStore: PreferencesStore
     let aiConfigStore: AiConfigStore
     let ledgerStore: LedgerStore
+    let syncScheduler: SyncScheduler
 
     private var effectiveScheme: ColorScheme {
         themeStore.appearanceMode.preferredColorScheme ?? systemScheme
@@ -57,7 +61,8 @@ private struct RootThemeContainer: View {
             ledgerStore: ledgerStore,
             preferencesStore: preferencesStore,
             themeStore: themeStore,
-            aiConfigStore: aiConfigStore
+            aiConfigStore: aiConfigStore,
+            syncScheduler: syncScheduler
         )
         .environment(\.ledgerAccent, themeStore.accentColor(for: effectiveScheme))
         .tint(themeStore.accentColor(for: effectiveScheme))
@@ -65,6 +70,11 @@ private struct RootThemeContainer: View {
         .environment(\.financeColors, FinanceSemanticColors.resolve(for: effectiveScheme))
         .task {
             ledgerStore.autoPostDueRecurringRulesIfNeeded()
+            syncScheduler.startMonitoring()
+            syncScheduler.triggerLaunchSync()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            syncScheduler.handleScenePhaseChange(newPhase)
         }
     }
 }

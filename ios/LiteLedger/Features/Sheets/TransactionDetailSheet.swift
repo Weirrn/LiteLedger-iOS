@@ -7,12 +7,14 @@ struct TransactionDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.financeColors) private var financeColors
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
     let transaction: TransactionSnapshot
     let initialEditing: Bool
     let initialRefundMode: Bool
+    var syncScheduler: SyncScheduler? = nil
 
     @State private var didPrepare = false
     @State private var saveError: String?
@@ -31,10 +33,18 @@ struct TransactionDetailSheet: View {
     @State private var receiptImage: UIImage?
     @State private var receiptChanged: Bool = false
 
+    // 编辑辅助交互状态
+    @State private var showCategoryPicker: Bool = false
+    @State private var showAllCategories: Bool = false
+    @State private var rankedCategories: [LedgerCategory] = []
+    @State private var confirmDiscardEdit: Bool = false
+
     // 弹窗状态
     @State private var showTagManager: Bool = false
     @State private var showFullReceiptPreview: Bool = false
     @State private var confirmDelete: Bool = false
+    @State private var isDownloadingCloudReceipt: Bool = false
+    @State private var cloudReceiptError: String? = nil
 
     // 退款面板
     @State private var showRefundPanel: Bool = false
@@ -56,8 +66,8 @@ struct TransactionDetailSheet: View {
         return cents
     }
 
-    private var editableCategories: [LedgerCategory] {
-        CategoryCatalog.forType(transaction.type == .income ? .income : .expense, custom: preferences.customCategories)
+    private var editingCategory: LedgerCategory {
+        CategoryCatalog.byId(categoryId, custom: preferences.customCategories)
     }
 
     private var isLoanRelated: Bool {
@@ -90,6 +100,61 @@ struct TransactionDetailSheet: View {
         linkedRefunds.reduce(Int64(0)) { $0 + $1.amountCents }
     }
 
+    /// 详情页合并展示支付渠道与资金来源（方案 1.A）
+    private var mergedPaymentDisplay: String? {
+        let method = transaction.paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = transaction.fundingSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch (method.isEmpty, source.isEmpty) {
+        case (true, true): return nil
+        case (false, true): return method
+        case (true, false): return source
+        case (false, false):
+            return method == source ? method : "\(method) · \(source)"
+        }
+    }
+
+    /// 详情页展示的商家主名（统一商家名优先）与原名副文案
+    private var merchantDisplayInfo: (primary: String, original: String?)? {
+        let unified = transaction.merchantName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = transaction.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let primary = unified.isEmpty ? raw : unified
+        guard !primary.isEmpty else { return nil }
+        let original = (!raw.isEmpty && raw != primary) ? raw : nil
+        return (primary, original)
+    }
+
+    private var recentMerchants: [String] {
+        Array(
+            ledgerStore.transactions
+                .prefix(100)
+                .map(\.merchantName)
+                .filter { !$0.isEmpty }
+                .uniquedNames
+                .prefix(20)
+        )
+    }
+
+    private var suggestedSources: [String] {
+        let recent = ledgerStore.transactions.lazy
+            .filter { $0.paymentMethod == paymentMethod && !$0.fundingSource.isEmpty }
+            .prefix(12)
+            .map(\.fundingSource)
+        return (Array(recent) + preferences.fundingSources).uniquedNames
+    }
+
+    private var hasUnsavedChanges: Bool {
+        amountText != Formatters.centsToInputString(transaction.amountCents) ||
+        categoryId != transaction.categoryId ||
+        paymentMethod != transaction.paymentMethod ||
+        fundingSource != transaction.fundingSource ||
+        transactionContent != transaction.transactionContent ||
+        merchant != transaction.merchant ||
+        merchantNote != transaction.merchantNote ||
+        abs(timestamp.timeIntervalSince(transaction.timestamp)) >= 1 ||
+        selectedTags != transaction.tags ||
+        receiptChanged
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -99,19 +164,15 @@ struct TransactionDetailSheet: View {
                     detailSections
                 }
             }
+            .listSectionSpacing(14)
             .ledgerKeyboard($field, order: isEditing ? [.amount, .merchant, .content, .note] : [.refund, .refundNote])
             .navigationTitle(isEditing ? "编辑账单" : "账单详情")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(isEditing && hasUnsavedChanges)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(isEditing ? "取消" : "关闭") {
-                        if isEditing && !initialEditing {
-                            field = nil
-                            resetEditFields()
-                            isEditing = false
-                        } else {
-                            dismiss()
-                        }
+                        handleCancelTapped()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -123,8 +184,7 @@ struct TransactionDetailSheet: View {
                         .disabled(LedgerAmountInput.cents(amountText) == nil)
                     } else if transaction.type == .expense || transaction.type == .income || transaction.type == .refund {
                         Button("编辑") {
-                            field = nil
-                            isEditing = true
+                            enterEditingMode()
                         }
                     }
                 }
@@ -144,6 +204,12 @@ struct TransactionDetailSheet: View {
                     FullScreenReceiptViewer(image: img)
                 }
             }
+            .confirmationDialog("放弃未保存的修改？", isPresented: $confirmDiscardEdit, titleVisibility: .visible) {
+                Button("放弃修改", role: .destructive) {
+                    discardEdit()
+                }
+                Button("继续编辑", role: .cancel) {}
+            }
             .confirmationDialog("确定删除这条账单？", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("删除账单", role: .destructive) {
                     do {
@@ -157,10 +223,14 @@ struct TransactionDetailSheet: View {
             } message: {
                 Text("删除后可在页面底部提示中点击撤销恢复。")
             }
+            .sensoryFeedback(.selection, trigger: categoryId) { old, new in
+                isEditing && old != new
+            }
             .onAppear {
                 guard !didPrepare else { return }
                 didPrepare = true
                 isEditing = initialEditing
+                prepareRankedCategories()
                 resetEditFields()
                 if initialRefundMode && transaction.type == .expense && remainingRefundableCents > 0 {
                     refundAmountText = Formatters.centsToInputString(remainingRefundableCents)
@@ -170,20 +240,30 @@ struct TransactionDetailSheet: View {
         }
     }
 
-    // MARK: - 编辑模式分区（每个字段均有清晰标题）
+    // MARK: - 编辑模式分区（与查看模式字段顺序 1:1 对齐）
 
     @ViewBuilder
     private var editFormSections: some View {
-        Section("金额（元）") {
-            HStack(spacing: 6) {
-                Text("¥")
-                    .font(.system(.title2, design: .rounded).weight(.bold))
-                    .foregroundStyle(.secondary)
-                TextField("0.00", text: $amountText)
-                    .focused($field, equals: .amount)
-                    .keyboardType(.decimalPad)
-                    .font(.system(.title2, design: .rounded).weight(.bold))
-                    .monospacedDigit()
+        // 1. 金额头卡（联动当前分类徽章与类型语义色）
+        Section {
+            HStack(spacing: 14) {
+                CategoryIconBadge(category: editingCategory, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(transaction.type.displayLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(amountColor)
+                    HStack(spacing: 4) {
+                        Text("¥")
+                            .font(.system(.title2, design: .rounded).weight(.bold))
+                            .foregroundStyle(.secondary)
+                        TextField("0.00", text: $amountText)
+                            .focused($field, equals: .amount)
+                            .keyboardType(.decimalPad)
+                            .font(.system(.title, design: .rounded).weight(.bold))
+                            .monospacedDigit()
+                            .accessibilityLabel("金额，元")
+                    }
+                }
             }
             .padding(.vertical, 4)
 
@@ -192,58 +272,141 @@ struct TransactionDetailSheet: View {
             }
         }
 
-        Section("分类与支付") {
+        // 2. 账单信息（严格对齐查看态顺序：商家 → 交易内容 → 分类 → 时间）
+        Section("账单信息") {
+            HStack(spacing: 10) {
+                Image(systemName: "storefront")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                TextField(transaction.type == .income ? "付款方" : "商家", text: $merchant, axis: .vertical)
+                    .focused($field, equals: .merchant)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1...3)
+                if !recentMerchants.isEmpty {
+                    Menu {
+                        ForEach(recentMerchants, id: \.self) { name in
+                            Button(name) { merchant = name }
+                        }
+                    } label: {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("最近商家")
+                }
+            }
+
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "text.alignleft")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                TextField("交易内容（商品或服务）", text: $transactionContent, axis: .vertical)
+                    .focused($field, equals: .content)
+                    .lineLimit(1...4)
+            }
+
             if transaction.type == .expense || transaction.type == .income {
-                Picker("分类", selection: $categoryId) {
-                    ForEach(editableCategories) { cat in
-                        Text(cat.name).tag(cat.id)
+                VStack(alignment: .leading, spacing: 12) {
+                    Button {
+                        field = nil
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                            showCategoryPicker.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22)
+                            Text("分类")
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            HStack(spacing: 6) {
+                                CategoryIconBadge(category: editingCategory, size: 24)
+                                Text(editingCategory.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .rotationEffect(.degrees(showCategoryPicker ? 180 : 0))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(editingCategory.name)
+                    .accessibilityHint(showCategoryPicker ? "轻点收起分类列表" : "轻点展开选择分类")
+
+                    if showCategoryPicker {
+                        Divider()
+                        CategoryIconGridPicker(
+                            categories: rankedCategories,
+                            selection: $categoryId,
+                            showAll: $showAllCategories,
+                            onSelect: {
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                    showCategoryPicker = false
+                                }
+                            },
+                            onToggleExpand: { field = nil }
+                        )
+                        .padding(.top, 2)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
                 }
             }
 
-            Picker("支付方式", selection: $paymentMethod) {
-                Text("不填").tag("")
-                let methods = (!paymentMethod.isEmpty && !preferences.paymentMethods.contains(paymentMethod))
-                    ? ([paymentMethod] + preferences.paymentMethods)
-                    : preferences.paymentMethods
-                ForEach(methods, id: \.self) { m in
-                    Text(m).tag(m)
+            HStack(spacing: 10) {
+                Image(systemName: "calendar")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
+            }
+        }
+
+        // 3. 支付方式（渠道与资金来源相邻，统一 22pt 左侧图标轴）
+        Section("支付方式") {
+            HStack(spacing: 10) {
+                Image(systemName: "creditcard")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                Picker("支付渠道", selection: $paymentMethod) {
+                    Text("不填").tag("")
+                    let methods = (!paymentMethod.isEmpty && !preferences.paymentMethods.contains(paymentMethod))
+                        ? ([paymentMethod] + preferences.paymentMethods)
+                        : preferences.paymentMethods
+                    ForEach(methods, id: \.self) { m in
+                        Text(m).tag(m)
+                    }
                 }
             }
 
-            FundingSourceField(selection: $fundingSource, sources: preferences.fundingSources)
-            DatePicker("时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
+            FundingSourceField(
+                selection: $fundingSource,
+                sources: suggestedSources,
+                placeholder: "资金来源（如零钱、信用卡）"
+            )
         }
 
-        Section("交易信息") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("商家（可选）")
-                    .font(.caption)
+        // 4. 备注与标签
+        Section("备注与标签") {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "note.text")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-                TextField("商户或收付款方", text: $merchant, axis: .vertical)
-                    .focused($field, equals: .merchant)
-                    .lineLimit(1...3)
-            }
-            .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("交易内容").font(.caption).foregroundStyle(.secondary)
-                TextField("商品或服务", text: $transactionContent, axis: .vertical)
-                    .focused($field, equals: .content)
-                    .lineLimit(1...4)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("备注（可选）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
                 TextField("补充说明", text: $merchantNote, axis: .vertical)
                     .focused($field, equals: .note)
                     .lineLimit(2...5)
             }
-            .padding(.vertical, 2)
-        }
 
-        Section {
             TagSelectionSectionContent(
                 preferences: preferences,
                 selectedTags: $selectedTags,
@@ -252,11 +415,10 @@ struct TransactionDetailSheet: View {
                     showTagManager = true
                 }
             )
-        } header: {
-            Text("标签")
         }
 
-        Section("票据附件（可选）") {
+        // 5. 票据附件
+        Section("票据附件") {
             ReceiptAttachmentSectionContent(
                 receiptImage: Binding(
                     get: { receiptImage },
@@ -283,16 +445,16 @@ struct TransactionDetailSheet: View {
         // 1. 顶部交易凭证头卡
         Section {
             VStack(spacing: 12) {
-                CategoryIconBadge(category: cat, size: 56)
+                CategoryIconBadge(category: cat, size: 54)
 
                 VStack(spacing: 4) {
                     HeroAmountText(
                         cents: transaction.amountCents,
                         privacyBlur: preferences.privacyBlurEnabled,
                         prefixSign: amountPrefixSign,
-                        wholeFont: .system(size: 34, weight: .bold, design: .rounded),
-                        symbolFont: .system(size: 21, weight: .semibold, design: .rounded),
-                        fractionFont: .system(size: 19, weight: .semibold, design: .rounded),
+                        wholeFont: .system(size: 36, weight: .bold, design: .rounded),
+                        symbolFont: .system(size: 22, weight: .semibold, design: .rounded),
+                        fractionFont: .system(size: 20, weight: .semibold, design: .rounded),
                         color: amountColor
                     )
 
@@ -304,7 +466,7 @@ struct TransactionDetailSheet: View {
                         .padding(.horizontal, 8)
                 }
 
-                // 类型与来源微胶囊
+                // 类型与记录来源微胶囊（避免下方重复占用“记录来源”行）
                 HStack(spacing: 8) {
                     Text(transaction.type.displayLabel)
                         .font(.caption.weight(.semibold))
@@ -327,40 +489,76 @@ struct TransactionDetailSheet: View {
 
                 // 若该支出有关联退款，展示原消费 / 已退 / 实付净额
                 if transaction.type == .expense && refundedCents > 0 {
-                    Divider()
-                        .padding(.top, 2)
-
                     HStack(spacing: 0) {
                         detailMiniSummaryColumn(
                             label: "原消费",
                             cents: transaction.amountCents,
                             color: .secondary
                         )
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 0.5, height: 24)
+                            .accessibilityHidden(true)
                         detailMiniSummaryColumn(
                             label: "已退款",
                             cents: refundedCents,
                             color: financeColors.refund
                         )
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.08))
+                            .frame(width: 0.5, height: 24)
+                            .accessibilityHidden(true)
                         detailMiniSummaryColumn(
                             label: "实付净额",
                             cents: max(0, transaction.amountCents - refundedCents),
                             color: .primary
                         )
                     }
+                    .padding(.vertical, 10)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
             .listRowBackground(SummaryBackground())
         }
 
-        // 2. 结构化核心字段
+        // 2. 结构化核心字段（按查账核对重要度排序：对象/商家 → 交易内容 → 分类 → 时间 → 支付方式）
         Section("账单信息") {
+            if isLoanRelated && !transaction.counterparty.isEmpty {
+                detailInfoRow(
+                    icon: "person.2",
+                    title: "借还对象",
+                    value: transaction.counterparty,
+                    selectable: true
+                )
+            }
+
+            if let merchantInfo = merchantDisplayInfo {
+                detailInfoRow(
+                    icon: "storefront",
+                    title: transaction.type == .income ? "付款方" : "商家",
+                    value: merchantInfo.primary,
+                    subtitle: merchantInfo.original.map { "原名：\($0)" },
+                    selectable: true
+                )
+            }
+
+            if !transaction.transactionContent.isEmpty {
+                detailInfoRow(
+                    icon: "text.alignleft",
+                    title: "交易内容",
+                    value: transaction.transactionContent,
+                    selectable: true
+                )
+            }
+
             HStack(spacing: 10) {
                 Circle()
                     .fill(cat.color)
                     .frame(width: 9, height: 9)
-                    .frame(width: 20, alignment: .center)
+                    .frame(width: 20, height: 20, alignment: .center)
                 Text("分类")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -369,50 +567,20 @@ struct TransactionDetailSheet: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
             }
+            .padding(.vertical, 1)
 
             detailInfoRow(
                 icon: "calendar",
                 title: "时间",
-                value: Formatters.formatFullDateTime(date: transaction.timestamp)
+                value: Formatters.formatFullDateTime(date: transaction.timestamp),
+                monospaced: true
             )
 
-            if !transaction.paymentMethod.isEmpty {
+            if let paymentSummary = mergedPaymentDisplay {
                 detailInfoRow(
                     icon: "creditcard",
                     title: "支付方式",
-                    value: transaction.paymentMethod
-                )
-            }
-
-            if !transaction.fundingSource.isEmpty {
-                detailInfoRow(icon: "wallet.bifold", title: "资金来源", value: transaction.fundingSource)
-            }
-            if transaction.merchantName != transaction.merchant {
-                detailInfoRow(icon: "storefront", title: "统一商家", value: transaction.merchantName)
-            }
-            if !transaction.transactionContent.isEmpty {
-                detailInfoRow(icon: "text.alignleft", title: "交易内容", value: transaction.transactionContent, selectable: true)
-            }
-            if !transaction.merchant.isEmpty {
-                detailInfoRow(
-                    icon: "storefront",
-                    title: "商家",
-                    value: transaction.merchant,
-                    selectable: true
-                )
-            }
-
-            detailInfoRow(
-                icon: transaction.source.sfSymbol,
-                title: "记录来源",
-                value: transaction.source.displayLabel
-            )
-
-            if isLoanRelated && !transaction.counterparty.isEmpty {
-                detailInfoRow(
-                    icon: "person.2",
-                    title: "借还对象",
-                    value: transaction.counterparty
+                    value: paymentSummary
                 )
             }
         }
@@ -423,7 +591,7 @@ struct TransactionDetailSheet: View {
                 if !transaction.merchantNote.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
-                            Image(systemName: "text.alignleft")
+                            Image(systemName: "note.text")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text("备注")
@@ -465,7 +633,7 @@ struct TransactionDetailSheet: View {
             }
         }
 
-        // 4. 票据附件
+        // 4. 票据附件（支持本地查看与云端按需下载）
         if let img = receiptImage {
             Section("票据附件") {
                 Button {
@@ -507,9 +675,48 @@ struct TransactionDetailSheet: View {
                 }
                 .buttonStyle(.plain)
             }
+        } else if let sha = transaction.receiptSha256, !sha.isEmpty,
+                  let scheduler = syncScheduler, scheduler.stateSnapshot.isSyncEnabled {
+            Section("票据附件") {
+                Button {
+                    downloadCloudReceipt(sha256: sha, scheduler: scheduler)
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.blue.opacity(0.12))
+                                .frame(width: 44, height: 44)
+                            if isDownloadingCloudReceipt {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "icloud.and.arrow.down")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.blue)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(isDownloadingCloudReceipt ? "正在下载云端票据照片..." : "云端票据照片")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("轻点按需下载并缓存至本机")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isDownloadingCloudReceipt)
+
+                if let cloudReceiptError {
+                    InputWarning(cloudReceiptError)
+                }
+            }
         }
 
-        // 5. 售后退款（仅消费显示）
+        // 5. 退款（仅消费显示，按钮文案去噪）
         if transaction.type == .expense {
             Section {
                 if !linkedRefunds.isEmpty {
@@ -544,41 +751,79 @@ struct TransactionDetailSheet: View {
 
                 if remainingRefundableCents > 0 {
                     if showRefundPanel {
-                        TextField("退款金额（最多 \(Formatters.formatYuan(cents: remainingRefundableCents))）", text: $refundAmountText)
-                            .focused($field, equals: .refund)
-                            .keyboardType(.decimalPad)
+                        HStack(spacing: 6) {
+                            Text("¥")
+                                .font(.system(.headline, design: .rounded).weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("最多 \(Formatters.formatYuan(cents: remainingRefundableCents))", text: $refundAmountText)
+                                .focused($field, equals: .refund)
+                                .keyboardType(.decimalPad)
+                                .font(.system(.body, design: .rounded).weight(.semibold))
+                                .monospacedDigit()
+                        }
                         if validRefund == nil {
                             InputWarning("退款金额须大于零且不超过可退金额，最多两位小数")
                         }
                         DatePicker("退款日期", selection: $refundDate, displayedComponents: .date)
-                        TextField("退款备注（可选）", text: $refundNote)
+                        TextField("退款备注", text: $refundNote)
                             .focused($field, equals: .refundNote)
-                        Button("确认添加退款") {
-                            submitRefund()
+                        HStack(spacing: 12) {
+                            Button("取消", role: .cancel) {
+                                field = nil
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                    showRefundPanel = false
+                                }
+                                refundNote = ""
+                                refundDate = Date()
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+
+                            Button("确认退款") {
+                                submitRefund()
+                            }
+                            .ledgerAction()
+                            .disabled(validRefund == nil)
+                            .frame(maxWidth: .infinity)
                         }
-                        .ledgerAction()
-                        .disabled(validRefund == nil)
-                        Button("取消退款", role: .cancel) {
-                            field = nil
-                            showRefundPanel = false
-                            refundNote = ""
-                            refundDate = Date()
-                        }
+                        .padding(.vertical, 2)
                     } else {
                         Button {
                             refundAmountText = Formatters.centsToInputString(remainingRefundableCents)
-                            showRefundPanel = true
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                                showRefundPanel = true
+                            }
                         } label: {
-                            Label("添加退款（抵减净支出并释放预算）", systemImage: "arrow.uturn.backward.circle")
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.uturn.backward.circle.fill")
+                                    .font(.body)
+                                    .foregroundStyle(financeColors.refund)
+                                Text("添加退款")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(financeColors.refund)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                 } else {
-                    Label("该笔消费已全额退款", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
+                    Label("已全额退款", systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(financeColors.refund)
                 }
             } header: {
-                Text("售后退款")
+                HStack {
+                    Text("退款")
+                    Spacer()
+                    if !linkedRefunds.isEmpty && remainingRefundableCents > 0 && !preferences.privacyBlurEnabled {
+                        Text("可退 \(Formatters.formatCompactYuan(cents: remainingRefundableCents))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .textCase(nil)
+                    }
+                }
             }
         }
 
@@ -589,7 +834,7 @@ struct TransactionDetailSheet: View {
             } label: {
                 HStack {
                     Spacer()
-                    Label("删除该账单", systemImage: "trash")
+                    Label("删除账单", systemImage: "trash")
                         .font(.subheadline.weight(.medium))
                     Spacer()
                 }
@@ -601,7 +846,9 @@ struct TransactionDetailSheet: View {
         icon: String,
         title: String,
         value: String,
-        selectable: Bool = false
+        subtitle: String? = nil,
+        selectable: Bool = false,
+        monospaced: Bool = false
     ) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
@@ -613,26 +860,40 @@ struct TransactionDetailSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize()
             Spacer(minLength: 12)
-            if selectable {
-                Text(value)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            } else {
-                Text(value)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .trailing, spacing: 2) {
+                valueText(value, selectable: selectable, monospaced: monospaced)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.vertical, 1)
     }
 
+    @ViewBuilder
+    private func valueText(_ value: String, selectable: Bool, monospaced: Bool) -> some View {
+        let base = Text(value)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+        if selectable && monospaced {
+            base.monospacedDigit().textSelection(.enabled)
+        } else if selectable {
+            base.textSelection(.enabled)
+        } else if monospaced {
+            base.monospacedDigit()
+        } else {
+            base
+        }
+    }
+
     private func detailMiniSummaryColumn(label: String, cents: Int64, color: Color) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -646,7 +907,54 @@ struct TransactionDetailSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - 数据同步
+    // MARK: - 交互与数据同步
+
+    private func prepareRankedCategories() {
+        let targetType: TransactionType = transaction.type == .income ? .income : .expense
+        let customOrder = targetType == .income ? preferences.incomeCategoryOrder : preferences.expenseCategoryOrder
+        rankedCategories = LedgerCalculator.rankCategoriesByFrequency(
+            transactions: ledgerStore.transactions,
+            type: targetType,
+            customCategories: preferences.customCategories,
+            customOrderIds: customOrder
+        )
+    }
+
+    private func enterEditingMode() {
+        field = nil
+        showCategoryPicker = false
+        showAllCategories = false
+        prepareRankedCategories()
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+            isEditing = true
+        }
+    }
+
+    private func handleCancelTapped() {
+        field = nil
+        if isEditing {
+            if hasUnsavedChanges {
+                confirmDiscardEdit = true
+            } else {
+                discardEdit()
+            }
+        } else {
+            dismiss()
+        }
+    }
+
+    private func discardEdit() {
+        showCategoryPicker = false
+        showAllCategories = false
+        if !initialEditing {
+            resetEditFields()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                isEditing = false
+            }
+        } else {
+            dismiss()
+        }
+    }
 
     private func resetEditFields() {
         amountText = Formatters.centsToInputString(transaction.amountCents)
@@ -700,6 +1008,20 @@ struct TransactionDetailSheet: View {
         }
     }
 
+    private func downloadCloudReceipt(sha256: String, scheduler: SyncScheduler) {
+        isDownloadingCloudReceipt = true
+        cloudReceiptError = nil
+        Task {
+            do {
+                let img = try await scheduler.downloadReceiptOnDemand(transactionUid: transaction.uid, sha256: sha256)
+                receiptImage = img
+            } catch {
+                cloudReceiptError = "下载失败：\(error.localizedDescription)"
+            }
+            isDownloadingCloudReceipt = false
+        }
+    }
+
     private func submitRefund() {
         guard let cents = validRefund else { return }
         field = nil
@@ -710,7 +1032,9 @@ struct TransactionDetailSheet: View {
                 timestamp: refundDate,
                 note: refundNote
             )
-            showRefundPanel = false
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                showRefundPanel = false
+            }
             refundDate = Date()
             refundNote = ""
             ledgerStore.showToast("已添加退款 \(Formatters.formatCompactYuan(cents: cents, privacyBlur: preferences.privacyBlurEnabled))")

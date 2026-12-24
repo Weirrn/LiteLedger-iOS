@@ -10,6 +10,67 @@ struct AnalyticsDay: Identifiable {
     let isFuture: Bool
 }
 
+/// 抗极值 5 档离散热力标尺（1...5；0 表示无非零净额）
+struct AnalyticsHeatmapScale: Sendable {
+    let sampleCount: Int
+    let minValue: UInt64
+    let maxValue: UInt64
+    let ceiling: Double
+
+    init(days: [AnalyticsDay]) {
+        let sorted = days
+            .filter { !$0.isFuture && $0.hasRecords && $0.cents != 0 }
+            .map { $0.cents.magnitude }
+            .sorted()
+        self.sampleCount = sorted.count
+        self.minValue = sorted.first ?? 0
+        self.maxValue = sorted.last ?? 0
+        self.ceiling = Self.percentile(sorted, p: 0.90)
+    }
+
+    func level(for day: AnalyticsDay) -> Int {
+        guard !day.isFuture, day.hasRecords, day.cents != 0, sampleCount > 0 else { return 0 }
+        return level(forMagnitude: day.cents.magnitude)
+    }
+
+    func level(forMagnitude value: UInt64) -> Int {
+        guard value > 0, sampleCount > 0 else { return 0 }
+        // 单日记录或所有有效日金额完全相等时落中档，避免全月过曝
+        if sampleCount == 1 || minValue == maxValue {
+            return 3
+        }
+        let denom = max(1.0, ceiling)
+        let ratio = min(1.0, Double(value) / denom)
+        let score = sqrt(ratio)
+        let rawLevel: Int
+        switch score {
+        case ..<0.20: rawLevel = 1
+        case ..<0.42: rawLevel = 2
+        case ..<0.68: rawLevel = 3
+        case ..<0.95: rawLevel = 4
+        default: rawLevel = 5
+        }
+        // 仅有两天记录且两者差距不足 2 倍时，最高只给到 4 档，避免轻微差异触发满档视觉冲击
+        let doubled = minValue.multipliedReportingOverflow(by: 2)
+        if sampleCount == 2 && rawLevel == 5 && (doubled.overflow || maxValue < doubled.partialValue) {
+            return 4
+        }
+        return rawLevel
+    }
+
+    private static func percentile(_ sorted: [UInt64], p: Double) -> Double {
+        guard !sorted.isEmpty else { return 0 }
+        if sorted.count == 1 { return Double(sorted[0]) }
+        let position = Double(sorted.count - 1) * p
+        let lower = Int(floor(position))
+        let upper = min(sorted.count - 1, Int(ceil(position)))
+        let fraction = position - Double(lower)
+        let lowVal = Double(sorted[lower])
+        let highVal = Double(sorted[upper])
+        return lowVal + (highVal - lowVal) * fraction
+    }
+}
+
 enum AnalyticsSeries {
     static func month(_ snapshot: AnalyticsSnapshot, now: Date, calendar: Calendar = .current) -> [AnalyticsDay] {
         guard let start = snapshot.buckets.first?.startDate,

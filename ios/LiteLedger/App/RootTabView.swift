@@ -70,6 +70,7 @@ struct RootTabView: View {
     let preferencesStore: PreferencesStore
     let themeStore: ThemeStore
     let aiConfigStore: AiConfigStore
+    let syncScheduler: SyncScheduler
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: AppTab = .ledger
@@ -143,6 +144,7 @@ struct RootTabView: View {
                         preferences: preferencesStore,
                         themeStore: themeStore,
                         aiConfigStore: aiConfigStore,
+                        syncScheduler: syncScheduler,
                         onOpenAiSettings: { activeSheet = .aiSettings },
                         onOpenCustomCategories: { activeSheet = .customCategories },
                         onOpenPaymentMethods: { activeSheet = .paymentMethods },
@@ -276,7 +278,8 @@ struct RootTabView: View {
                 preferences: preferencesStore,
                 transaction: tx,
                 initialEditing: edit,
-                initialRefundMode: refund
+                initialRefundMode: refund,
+                syncScheduler: syncScheduler
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)

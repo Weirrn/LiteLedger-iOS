@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -59,6 +60,26 @@ enum ReceiptPhotoStore {
         }
         let candidate = receiptsDirectory.appendingPathComponent(raw)
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
+    /// 计算票据本地图片的内容 SHA-256（十六进制小写），用于跨设备内容寻址与去重
+    static func sha256Hex(for storedPath: String?) -> String? {
+        guard let url = resolveUrl(for: storedPath),
+              let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return nil
+        }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 导出适用于云端按需同步的轻量压缩版本（控制坚果云免费版月流量消耗）
+    static func exportCompressedDataForSync(
+        for storedPath: String?,
+        maxDimension: CGFloat = 1280,
+        quality: CGFloat = 0.72
+    ) -> Data? {
+        guard let image = loadImage(for: storedPath) else { return nil }
+        let resized = resizeIfNeeded(image, maxDimension: maxDimension)
+        return resized.jpegData(compressionQuality: quality)
     }
 
     private static func resizeIfNeeded(_ image: UIImage, maxDimension: CGFloat) -> UIImage {

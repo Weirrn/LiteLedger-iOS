@@ -227,4 +227,76 @@ final class LedgerCalculatorTests: XCTestCase {
         XCTAssertEqual(AnalyticsSeries.offset(to: prior, unit: .day, now: now, calendar: utcCalendar), -31)
         XCTAssertEqual(AnalyticsSeries.offset(to: now, unit: .month, now: prior, calendar: utcCalendar), 0)
     }
+
+    func testCalendarAmountFormattingKeepsDecimalsUnderHundredAndCompactsLargeValues() {
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 0), "0")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 58), "0.58")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 400), "4")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 480), "4.8")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 860), "8.6")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 7154), "71.54")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 9999), "99.99")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 10000), "100")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 23460), "235")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 116490), "1165")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 161093), "1611")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 999949), "9999")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 999950), "1万")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 1248000), "1.2万")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 9995000), "10万")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: 12345600), "12万")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: -860), "-8.6")
+        XCTAssertEqual(Formatters.formatCalendarAmount(cents: -26784), "-268")
+    }
+
+    func testHeatmapScaleResistsOutliersAndHandlesSparseOrUniformMonths() {
+        let now = makeDate(year: 2026, month: 12, day: 23)
+        // 1. 单日与全月等额均落中档 3
+        let singleDay = AnalyticsSeries.month(
+            monthlyStats([makeTx(type: .expense, cents: 2000, date: makeDate(year: 2026, month: 12, day: 1))], now: now),
+            now: now, calendar: utcCalendar
+        )
+        let singleScale = AnalyticsHeatmapScale(days: singleDay)
+        XCTAssertEqual(singleScale.level(for: singleDay[0]), 3)
+        XCTAssertEqual(singleScale.level(for: singleDay[1]), 0) // 无记录
+        XCTAssertEqual(singleScale.level(for: singleDay[24]), 0) // 未来
+
+        let uniformTxs = [1, 2, 3].map {
+            makeTx(type: .expense, cents: 5000, date: makeDate(year: 2026, month: 12, day: $0))
+        }
+        let uniformDays = AnalyticsSeries.month(monthlyStats(uniformTxs, now: now), now: now, calendar: utcCalendar)
+        let uniformScale = AnalyticsHeatmapScale(days: uniformDays)
+        XCTAssertEqual(uniformScale.level(for: uniformDays[0]), 3)
+        XCTAssertEqual(uniformScale.level(for: uniformDays[2]), 3)
+
+        // 2. 0 元抵消日返回 0，不误着消费热力色
+        let offsetTxs = [
+            makeTx(type: .expense, cents: 5000, date: makeDate(year: 2026, month: 12, day: 5)),
+            makeTx(type: .refund, cents: 5000, date: makeDate(year: 2026, month: 12, day: 5)),
+            makeTx(type: .expense, cents: 3000, date: makeDate(year: 2026, month: 12, day: 6))
+        ]
+        let offsetDays = AnalyticsSeries.month(monthlyStats(offsetTxs, now: now), now: now, calendar: utcCalendar)
+        let offsetScale = AnalyticsHeatmapScale(days: offsetDays)
+        XCTAssertTrue(offsetDays[4].hasRecords)
+        XCTAssertEqual(offsetDays[4].cents, 0)
+        XCTAssertEqual(offsetScale.level(for: offsetDays[4]), 0)
+
+        // 3. 抗极值：17 日极端大额 12,000 元不应压扁其余日常消费层级
+        let amountsCents: [(Int, Int64)] = [
+            (1, 7154), (2, 860), (3, 480), (4, 23460), (5, 116490), (6, 20090),
+            (7, 2049), (8, 400), (9, 3805), (10, 32930), (11, 23676), (12, 4800),
+            (13, 8857), (14, 780), (15, 29989), (16, 10260), (17, 1200000), (18, 76800)
+        ]
+        let txs = amountsCents.map { day, cents in
+            makeTx(type: .expense, cents: cents, date: makeDate(year: 2026, month: 12, day: day))
+        }
+        let days = AnalyticsSeries.month(monthlyStats(txs, now: now), now: now, calendar: utcCalendar)
+        let scale = AnalyticsHeatmapScale(days: days)
+        XCTAssertEqual(scale.level(for: days[7]), 1)   // 4 元
+        XCTAssertEqual(scale.level(for: days[0]), 2)   // 71.54 元
+        XCTAssertEqual(scale.level(for: days[3]), 3)   // 234.60 元
+        XCTAssertEqual(scale.level(for: days[17]), 4)  // 768 元
+        XCTAssertEqual(scale.level(for: days[4]), 5)   // 1164.90 元
+        XCTAssertEqual(scale.level(for: days[16]), 5)  // 12000 元离群大额
+    }
 }

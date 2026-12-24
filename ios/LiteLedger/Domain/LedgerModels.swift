@@ -458,6 +458,7 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
     let timestamp: Date
     let source: TransactionSource
     let receiptLocalPath: String?
+    let receiptSha256: String?
     let externalDedupKey: String?
     let tags: [String]
 
@@ -480,6 +481,7 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
         timestamp: Date,
         source: TransactionSource,
         receiptLocalPath: String?,
+        receiptSha256: String? = nil,
         externalDedupKey: String?,
         tags: [String] = []
     ) {
@@ -500,6 +502,7 @@ struct TransactionSnapshot: Identifiable, Hashable, Sendable {
         self.timestamp = timestamp
         self.source = source
         self.receiptLocalPath = receiptLocalPath
+        self.receiptSha256 = receiptSha256
         self.externalDedupKey = externalDedupKey
         self.tags = tags
     }

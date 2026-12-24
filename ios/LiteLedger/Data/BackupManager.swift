@@ -287,14 +287,10 @@ enum BackupManager {
         var skippedLoans = 0
         for dto in payload.loans ?? [] {
             let uid = (dto.uid?.isEmpty == false) ? dto.uid! : UUID().uuidString
-            if store.fetchLoan(uid: uid) != nil {
-                skippedLoans += 1
-                continue
-            }
             let pay = migrateLegacyPaymentMethod(dto.paymentMethod ?? "")
             let direction = LoanDirection(rawValue: dto.direction ?? "LEND") ?? .lend
             let status = LoanStatus(rawValue: dto.status ?? "OPEN") ?? .open
-            let record = LoanRecord(
+            let inserted = store.importLoanFromBackup(
                 uid: uid,
                 direction: direction,
                 counterparty: dto.counterparty ?? "未命名",
@@ -307,8 +303,11 @@ enum BackupManager {
                 linkedExpenseUid: dto.linkedExpenseUid,
                 status: status
             )
-            store.modelContext.insert(record)
-            addedLoans += 1
+            if inserted {
+                addedLoans += 1
+            } else {
+                skippedLoans += 1
+            }
         }
 
         var addedTx = 0
@@ -323,10 +322,6 @@ enum BackupManager {
 
         for dto in orderedTxs {
             let uid = (dto.uid?.isEmpty == false) ? dto.uid! : UUID().uuidString
-            if store.fetchTransaction(uid: uid) != nil {
-                skippedTx += 1
-                continue
-            }
             let rawType = dto.type ?? TransactionType.expense.rawValue
             if rawType == "TRANSFER" {
                 skippedTx += 1
@@ -341,11 +336,14 @@ enum BackupManager {
             let amount = dto.amountCents ?? 0
             let ts = fromMillis(dto.timestamp ?? toMillis(Date()))
             let note = dto.merchantNote ?? ""
+            let direction = rawType == "INVEST"
+                ? CashFlowDirection.out
+                : (CashFlowDirection(rawValue: dto.cashFlowDirection ?? "") ?? normalizedType.cashFlowDirection)
 
-            let record = TransactionRecord(
+            let inserted = store.importTransactionFromBackup(
                 uid: uid,
                 type: normalizedType,
-                cashFlowDirection: rawType == "INVEST" ? .out : (CashFlowDirection(rawValue: dto.cashFlowDirection ?? "") ?? normalizedType.cashFlowDirection),
+                cashFlowDirection: direction,
                 amountCents: amount,
                 categoryId: cat.mappedValue,
                 paymentMethod: pay.mappedValue,
@@ -361,7 +359,10 @@ enum BackupManager {
                 externalDedupKey: dto.externalDedupKey,
                 tags: dto.tags ?? []
             )
-            store.modelContext.insert(record)
+            guard inserted else {
+                skippedTx += 1
+                continue
+            }
             addedTx += 1
 
             let reasons = [cat.reason, pay.reason].compactMap { $0 }
@@ -388,22 +389,16 @@ enum BackupManager {
                   let limit = dto.monthlyLimitCents, limit > 0 else { continue }
             if dto.categoryId == "food" && explicitFoodMonths.contains(monthKey) { continue }
             let mappedCat: String? = dto.categoryId.map { migrateLegacyCategoryId($0).mappedValue }
-            let key = BudgetRecord.makeCompositeKey(monthKey: monthKey, categoryId: mappedCat)
-            if let existing = store.fetchBudget(compositeKey: key) {
-                existing.monthlyLimitCents = limit
-            } else {
-                store.modelContext.insert(BudgetRecord(monthKey: monthKey, categoryId: mappedCat, monthlyLimitCents: limit))
-            }
+            store.upsertBudgetFromBackup(monthKey: monthKey, categoryId: mappedCat, monthlyLimitCents: limit)
             upsertedBudgets += 1
         }
 
         var addedRecurring = 0
         for dto in payload.recurringRules ?? [] {
             let uid = (dto.uid?.isEmpty == false) ? dto.uid! : UUID().uuidString
-            if store.fetchRecurringRule(uid: uid) != nil { continue }
             let cat = migrateLegacyCategoryId(dto.categoryId ?? "other")
             let pay = migrateLegacyPaymentMethod(dto.paymentMethod ?? "")
-            let rule = RecurringRuleRecord(
+            let inserted = store.importRecurringRuleFromBackup(
                 uid: uid,
                 title: dto.title ?? "周期账单",
                 amountCents: dto.amountCents ?? 0,
@@ -413,11 +408,12 @@ enum BackupManager {
                 isActive: dto.isActive ?? true,
                 lastPostedMonth: dto.lastPostedMonth
             )
-            store.modelContext.insert(rule)
-            addedRecurring += 1
+            if inserted {
+                addedRecurring += 1
+            }
         }
 
-        store.saveAndRefresh()
+        try store.commitChanges(notifyLocalMutation: true)
 
         return BackupImportResult(
             addedTransactions: addedTx,

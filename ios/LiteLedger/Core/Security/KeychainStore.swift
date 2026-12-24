@@ -11,6 +11,8 @@ protocol SecretKeyStoreProtocol: Sendable {
 /// 基于 Apple Keychain 的安全密钥存储，绝不写入 UserDefaults 或日志
 final class KeychainStore: SecretKeyStoreProtocol, Sendable {
     static let shared = KeychainStore()
+    /// 独立用于云同步 WebDAV 应用密码与未来加密密钥的 Keychain 服务隔离域
+    static let syncShared = KeychainStore(service: "com.liteledger.ios.sync.keys")
 
     private let service: String
 
@@ -18,14 +20,11 @@ final class KeychainStore: SecretKeyStoreProtocol, Sendable {
         self.service = service
     }
 
-    func saveApiKey(_ key: String, for account: String) {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+    func saveData(_ data: Data, for account: String) {
+        if data.isEmpty {
             deleteApiKey(for: account)
             return
         }
-        guard let data = trimmed.data(using: .utf8) else { return }
-
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -39,7 +38,7 @@ final class KeychainStore: SecretKeyStoreProtocol, Sendable {
         SecItemAdd(attributes as CFDictionary, nil)
     }
 
-    func getApiKey(for account: String) -> String? {
+    func getData(for account: String) -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -50,6 +49,21 @@ final class KeychainStore: SecretKeyStoreProtocol, Sendable {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return data
+    }
+
+    func saveApiKey(_ key: String, for account: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            deleteApiKey(for: account)
+            return
+        }
+        guard let data = trimmed.data(using: .utf8) else { return }
+        saveData(data, for: account)
+    }
+
+    func getApiKey(for account: String) -> String? {
+        guard let data = getData(for: account) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

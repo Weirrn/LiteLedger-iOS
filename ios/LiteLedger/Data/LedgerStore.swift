@@ -47,7 +47,7 @@ struct ToastUndoMessage: Identifiable, Equatable {
     let undo: Undo?
 }
 
-/// 主业务数据仓储（@MainActor + SwiftData + 实时同步 Widget 快照）
+/// 主业务数据仓储（@MainActor + SwiftData + 软删除 + 原子同步 Outbox + 实时同步 Widget 快照）
 @MainActor
 @Observable
 final class LedgerStore {
@@ -61,6 +61,16 @@ final class LedgerStore {
 
     var toastMessage: ToastUndoMessage?
 
+    /// 远端同步写入保护标志（为 true 时禁止产生 Outbox 与触发本地变更回调，杜绝循环同步）
+    private(set) var isApplyingRemoteSync: Bool = false
+    /// 本地业务数据提交成功后的调度通知钩子（供 SyncScheduler 订阅）
+    var onLocalDataMutated: (() -> Void)?
+
+    /// 检测当前容器是否注册了云同步元表（兼容仅注册 4 张业务表的历史内存单测）
+    var supportsSyncMetadata: Bool {
+        modelContext.container.schema.entities.contains { $0.name == "SyncPendingChangeRecord" }
+    }
+
     init(modelContext: ModelContext, preferences: PreferencesStore) {
         self.modelContext = modelContext
         self.preferences = preferences
@@ -69,10 +79,21 @@ final class LedgerStore {
 
     func refreshAll() {
         do {
-            let txDesc = FetchDescriptor<TransactionRecord>(sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
-            let budgetDesc = FetchDescriptor<BudgetRecord>()
-            let loanDesc = FetchDescriptor<LoanRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
-            let recDesc = FetchDescriptor<RecurringRuleRecord>(sortBy: [SortDescriptor(\.dayOfMonth, order: .forward)])
+            let txDesc = FetchDescriptor<TransactionRecord>(
+                predicate: #Predicate<TransactionRecord> { !$0.isSoftDeleted },
+                sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+            )
+            let budgetDesc = FetchDescriptor<BudgetRecord>(
+                predicate: #Predicate<BudgetRecord> { !$0.isSoftDeleted }
+            )
+            let loanDesc = FetchDescriptor<LoanRecord>(
+                predicate: #Predicate<LoanRecord> { !$0.isSoftDeleted },
+                sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+            )
+            let recDesc = FetchDescriptor<RecurringRuleRecord>(
+                predicate: #Predicate<RecurringRuleRecord> { !$0.isSoftDeleted },
+                sortBy: [SortDescriptor(\.dayOfMonth, order: .forward)]
+            )
 
             transactions = try modelContext.fetch(txDesc).map { record in
                 var snapshot = record.toSnapshot()
@@ -95,6 +116,26 @@ final class LedgerStore {
 
     func showToast(_ message: String, undo: ToastUndoMessage.Undo? = nil) {
         toastMessage = ToastUndoMessage(message: message, undo: undo)
+    }
+
+    /// 远端同步受控写入通道：屏蔽本地 Outbox 记录与变更通知，防循环同步
+    func performRemoteSyncMutation(_ work: () throws -> Void) throws {
+        let previous = isApplyingRemoteSync
+        isApplyingRemoteSync = true
+        defer { isApplyingRemoteSync = previous }
+        var thrownError: Error?
+        preferences.performWithoutSyncNotification {
+            do {
+                try work()
+            } catch {
+                thrownError = error
+            }
+        }
+        if let thrownError {
+            modelContext.rollback()
+            throw thrownError
+        }
+        try commitChanges(notifyLocalMutation: false)
     }
 
     // MARK: - 记账与编辑
@@ -120,6 +161,7 @@ final class LedgerStore {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
         let cleanMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sha256 = ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
 
         if type == .expense && advanceCents > 0 && advanceCents <= amountCents {
             let personalCents = amountCents - advanceCents
@@ -138,16 +180,19 @@ final class LedgerStore {
                     timestamp: timestamp,
                     source: source,
                     receiptLocalPath: receiptLocalPath,
+                    receiptSha256: sha256,
                     externalDedupKey: externalDedupKey,
                     tags: tags
                 )
                 modelContext.insert(expense)
+                trackLocalChange(for: expense, isDeleted: false)
                 expenseUid = expense.uid
             }
             let baseDesc = !cleanMerchant.isEmpty ? cleanMerchant : cleanNote
             let advNote = baseDesc.isEmpty
                 ? "替\(advanceCounterparty.trimmingCharacters(in: .whitespacesAndNewlines))垫付"
                 : "\(baseDesc)（垫付）"
+            preferences.lastExpenseCategoryId = categoryId
             _ = try createLoan(
                 direction: .lend,
                 counterparty: advanceCounterparty.isEmpty ? "他人" : advanceCounterparty,
@@ -160,8 +205,6 @@ final class LedgerStore {
                 transactionContent: transactionContent,
                 linkedExpenseUid: expenseUid
             )
-            preferences.lastExpenseCategoryId = categoryId
-            saveAndRefresh()
             return expenseUid ?? ""
         }
 
@@ -178,16 +221,18 @@ final class LedgerStore {
             timestamp: timestamp,
             source: source,
             receiptLocalPath: receiptLocalPath,
+            receiptSha256: sha256,
             externalDedupKey: externalDedupKey,
             tags: tags
         )
         modelContext.insert(record)
+        trackLocalChange(for: record, isDeleted: false)
         if type == .income {
             preferences.lastIncomeCategoryId = categoryId
         } else if type == .expense {
             preferences.lastExpenseCategoryId = categoryId
         }
-        saveAndRefresh()
+        try commitChanges(notifyLocalMutation: true)
         return record.uid
     }
 
@@ -210,6 +255,7 @@ final class LedgerStore {
                 tags: draft.tags
             )
             modelContext.insert(record)
+            trackLocalChange(for: record, isDeleted: false)
             insertedUids.append(record.uid)
         }
         if !insertedUids.isEmpty {
@@ -223,7 +269,7 @@ final class LedgerStore {
         var deletedCount = 0
         for uid in uids {
             if let existing = fetchTransaction(uid: uid) {
-                modelContext.delete(existing)
+                trackLocalChange(for: existing, isDeleted: true)
                 deletedCount += 1
             }
         }
@@ -263,7 +309,9 @@ final class LedgerStore {
         }
         target.tags = tags
         target.receiptLocalPath = receiptLocalPath
-        saveAndRefresh()
+        target.receiptSha256 = ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
+        trackLocalChange(for: target, isDeleted: false)
+        try commitChanges(notifyLocalMutation: true)
     }
 
     // MARK: - 退款
@@ -308,7 +356,8 @@ final class LedgerStore {
             source: .manual
         )
         modelContext.insert(refundRecord)
-        saveAndRefresh()
+        trackLocalChange(for: refundRecord, isDeleted: false)
+        try commitChanges(notifyLocalMutation: true)
         return refundRecord.uid
     }
 
@@ -345,6 +394,7 @@ final class LedgerStore {
             status: .open
         )
         modelContext.insert(loan)
+        trackLocalChange(for: loan, isDeleted: false)
 
         let txType: TransactionType = direction == .lend ? .lend : .borrow
         let defaultNote: String
@@ -369,7 +419,8 @@ final class LedgerStore {
             source: .manual
         )
         modelContext.insert(initialTx)
-        saveAndRefresh()
+        trackLocalChange(for: initialTx, isDeleted: false)
+        try commitChanges(notifyLocalMutation: true)
         return loan.uid
     }
 
@@ -390,6 +441,7 @@ final class LedgerStore {
 
         loan.remainingCents -= repayCents
         loan.status = loan.remainingCents == 0 ? .settled : .open
+        trackLocalChange(for: loan, isDeleted: false)
 
         let txType: TransactionType = loan.direction == .lend ? .lendRepay : .borrowRepay
         let defaultNote = loan.direction == .lend ? "\(loan.counterparty)归还借款" : "归还\(loan.counterparty)借款"
@@ -407,14 +459,15 @@ final class LedgerStore {
             source: .manual
         )
         modelContext.insert(repayTx)
-        saveAndRefresh()
+        trackLocalChange(for: repayTx, isDeleted: false)
+        try commitChanges(notifyLocalMutation: true)
     }
 
     func repayments(for loanUid: String) -> [TransactionSnapshot] {
         transactions.filter { $0.loanUid == loanUid && ($0.type == .lendRepay || $0.type == .borrowRepay) }
     }
 
-    // MARK: - 安全删除与撤销
+    // MARK: - 安全删除与撤销（全部采用软删除以支持跨设备删除传播）
 
     func deleteTransactionSafely(uid: String, allowUndoToast: Bool = true) throws {
         guard let tx = fetchTransaction(uid: uid) else { return }
@@ -424,13 +477,14 @@ final class LedgerStore {
         case .lendRepay, .borrowRepay:
             let loanUid = tx.loanUid
             let amount = tx.amountCents
-            modelContext.delete(tx)
+            trackLocalChange(for: tx, isDeleted: true)
             if let loanUid, let loan = fetchLoan(uid: loanUid) {
                 let restored = min(loan.principalCents, loan.remainingCents + amount)
                 loan.remainingCents = restored
                 loan.status = restored == 0 ? .settled : .open
+                trackLocalChange(for: loan, isDeleted: false)
             }
-            saveAndRefresh()
+            try commitChanges(notifyLocalMutation: true)
             if allowUndoToast { showToast("已撤销归还记录") }
 
         case .lend, .borrow:
@@ -438,11 +492,11 @@ final class LedgerStore {
                 throw LedgerStoreError.cannotDeleteLoanWithRepayments
             }
             let loanUid = tx.loanUid
-            modelContext.delete(tx)
+            trackLocalChange(for: tx, isDeleted: true)
             if let loanUid, let loan = fetchLoan(uid: loanUid) {
-                modelContext.delete(loan)
+                trackLocalChange(for: loan, isDeleted: true)
             }
-            saveAndRefresh()
+            try commitChanges(notifyLocalMutation: true)
             if allowUndoToast { showToast("已删除借还记录") }
 
         case .expense:
@@ -450,13 +504,13 @@ final class LedgerStore {
             if !linkedRefunds.isEmpty {
                 throw LedgerStoreError.cannotDeleteExpenseWithRefunds(count: linkedRefunds.count)
             }
-            modelContext.delete(tx)
-            saveAndRefresh()
+            trackLocalChange(for: tx, isDeleted: true)
+            try commitChanges(notifyLocalMutation: true)
             if allowUndoToast { showToast("已删除账单", undo: .restore(snapshot)) }
 
         default:
-            modelContext.delete(tx)
-            saveAndRefresh()
+            trackLocalChange(for: tx, isDeleted: true)
+            try commitChanges(notifyLocalMutation: true)
             if allowUndoToast { showToast("已删除账单", undo: .restore(snapshot)) }
         }
     }
@@ -485,27 +539,52 @@ final class LedgerStore {
     }
 
     private func restoreDeletedTransaction(_ snapshot: TransactionSnapshot) {
-        let record = TransactionRecord(
-            uid: snapshot.uid,
-            type: snapshot.type,
-            cashFlowDirection: snapshot.cashFlowDirection,
-            amountCents: snapshot.amountCents,
-            categoryId: snapshot.categoryId,
-            paymentMethod: snapshot.paymentMethod,
-            fundingSource: snapshot.fundingSource,
-            transactionContent: snapshot.transactionContent,
-            merchant: snapshot.merchant,
-            merchantNote: snapshot.merchantNote,
-            counterparty: snapshot.counterparty,
-            loanUid: snapshot.loanUid,
-            parentTransactionUid: snapshot.parentTransactionUid,
-            timestamp: snapshot.timestamp,
-            source: snapshot.source,
-            receiptLocalPath: snapshot.receiptLocalPath,
-            externalDedupKey: snapshot.externalDedupKey,
-            tags: snapshot.tags
-        )
-        modelContext.insert(record)
+        let sha256 = ReceiptPhotoStore.sha256Hex(for: snapshot.receiptLocalPath)
+        if let existing = fetchTransaction(uid: snapshot.uid, includeDeleted: true) {
+            existing.type = snapshot.type
+            existing.cashFlowDirection = snapshot.cashFlowDirection
+            existing.amountCents = snapshot.amountCents
+            existing.categoryId = snapshot.categoryId
+            existing.paymentMethod = snapshot.paymentMethod
+            existing.fundingSource = snapshot.fundingSource
+            existing.transactionContent = snapshot.transactionContent
+            existing.merchant = snapshot.merchant
+            existing.merchantNote = snapshot.merchantNote
+            existing.counterparty = snapshot.counterparty
+            existing.loanUid = snapshot.loanUid
+            existing.parentTransactionUid = snapshot.parentTransactionUid
+            existing.timestamp = snapshot.timestamp
+            existing.source = snapshot.source
+            existing.receiptLocalPath = snapshot.receiptLocalPath
+            existing.receiptSha256 = sha256
+            existing.externalDedupKey = snapshot.externalDedupKey
+            existing.tags = snapshot.tags
+            trackLocalChange(for: existing, isDeleted: false)
+        } else {
+            let record = TransactionRecord(
+                uid: snapshot.uid,
+                type: snapshot.type,
+                cashFlowDirection: snapshot.cashFlowDirection,
+                amountCents: snapshot.amountCents,
+                categoryId: snapshot.categoryId,
+                paymentMethod: snapshot.paymentMethod,
+                fundingSource: snapshot.fundingSource,
+                transactionContent: snapshot.transactionContent,
+                merchant: snapshot.merchant,
+                merchantNote: snapshot.merchantNote,
+                counterparty: snapshot.counterparty,
+                loanUid: snapshot.loanUid,
+                parentTransactionUid: snapshot.parentTransactionUid,
+                timestamp: snapshot.timestamp,
+                source: snapshot.source,
+                receiptLocalPath: snapshot.receiptLocalPath,
+                receiptSha256: sha256,
+                externalDedupKey: snapshot.externalDedupKey,
+                tags: snapshot.tags
+            )
+            modelContext.insert(record)
+            trackLocalChange(for: record, isDeleted: false)
+        }
         saveAndRefresh()
         showToast("已恢复账单")
     }
@@ -516,15 +595,19 @@ final class LedgerStore {
         let key = BudgetRecord.makeCompositeKey(monthKey: monthKey, categoryId: categoryId)
         if monthlyLimitCents <= 0 {
             if let existing = fetchBudget(compositeKey: key) {
-                modelContext.delete(existing)
+                existing.monthlyLimitCents = 0
+                trackLocalChange(for: existing, isDeleted: true)
                 saveAndRefresh()
             }
             return
         }
-        if let existing = fetchBudget(compositeKey: key) {
+        if let existing = fetchBudget(compositeKey: key, includeDeleted: true) {
             existing.monthlyLimitCents = monthlyLimitCents
+            trackLocalChange(for: existing, isDeleted: false)
         } else {
-            modelContext.insert(BudgetRecord(monthKey: monthKey, categoryId: categoryId, monthlyLimitCents: monthlyLimitCents))
+            let created = BudgetRecord(monthKey: monthKey, categoryId: categoryId, monthlyLimitCents: monthlyLimitCents)
+            modelContext.insert(created)
+            trackLocalChange(for: created, isDeleted: false)
         }
         saveAndRefresh()
     }
@@ -565,10 +648,13 @@ final class LedgerStore {
         let targetKey = Formatters.formatMonthKey(year: targetYear, month: targetMonth)
         for item in prevBudgets {
             let key = BudgetRecord.makeCompositeKey(monthKey: targetKey, categoryId: item.categoryId)
-            if let existing = fetchBudget(compositeKey: key) {
+            if let existing = fetchBudget(compositeKey: key, includeDeleted: true) {
                 existing.monthlyLimitCents = item.monthlyLimitCents
+                trackLocalChange(for: existing, isDeleted: false)
             } else {
-                modelContext.insert(BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents))
+                let created = BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents)
+                modelContext.insert(created)
+                trackLocalChange(for: created, isDeleted: false)
             }
         }
         saveAndRefresh()
@@ -588,16 +674,20 @@ final class LedgerStore {
         var appliedCount = 0
         for item in prevCategoryBudgets {
             let key = BudgetRecord.makeCompositeKey(monthKey: targetKey, categoryId: item.categoryId)
-            if let existing = fetchBudget(compositeKey: key) {
-                if overwriteExisting && existing.monthlyLimitCents != item.monthlyLimitCents {
+            if let existing = fetchBudget(compositeKey: key, includeDeleted: true) {
+                if existing.isSoftDeleted || (overwriteExisting && existing.monthlyLimitCents != item.monthlyLimitCents) {
                     existing.monthlyLimitCents = item.monthlyLimitCents
+                    trackLocalChange(for: existing, isDeleted: false)
                     appliedCount += 1
                 } else if !overwriteExisting && existing.monthlyLimitCents <= 0 {
                     existing.monthlyLimitCents = item.monthlyLimitCents
+                    trackLocalChange(for: existing, isDeleted: false)
                     appliedCount += 1
                 }
             } else {
-                modelContext.insert(BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents))
+                let created = BudgetRecord(monthKey: targetKey, categoryId: item.categoryId, monthlyLimitCents: item.monthlyLimitCents)
+                modelContext.insert(created)
+                trackLocalChange(for: created, isDeleted: false)
                 appliedCount += 1
             }
         }
@@ -619,13 +709,14 @@ final class LedgerStore {
         isActive: Bool = true
     ) throws {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
-        if let uid, let existing = fetchRecurringRule(uid: uid) {
+        if let uid, let existing = fetchRecurringRule(uid: uid, includeDeleted: true) {
             existing.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
             existing.amountCents = amountCents
             existing.categoryId = categoryId
             existing.paymentMethod = paymentMethod.trimmingCharacters(in: .whitespacesAndNewlines)
             existing.dayOfMonth = min(max(dayOfMonth, 1), 28)
             existing.isActive = isActive
+            trackLocalChange(for: existing, isDeleted: false)
         } else {
             let rule = RecurringRuleRecord(
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -636,13 +727,14 @@ final class LedgerStore {
                 isActive: isActive
             )
             modelContext.insert(rule)
+            trackLocalChange(for: rule, isDeleted: false)
         }
-        saveAndRefresh()
+        try commitChanges(notifyLocalMutation: true)
     }
 
     func deleteRecurringRule(uid: String) {
         if let existing = fetchRecurringRule(uid: uid) {
-            modelContext.delete(existing)
+            trackLocalChange(for: existing, isDeleted: true)
             saveAndRefresh()
         }
     }
@@ -650,6 +742,7 @@ final class LedgerStore {
     func toggleRecurringRule(uid: String, isActive: Bool) {
         if let existing = fetchRecurringRule(uid: uid) {
             existing.isActive = isActive
+            trackLocalChange(for: existing, isDeleted: false)
             saveAndRefresh()
         }
     }
@@ -675,8 +768,10 @@ final class LedgerStore {
             externalDedupKey: dedupKey
         )
         modelContext.insert(tx)
+        trackLocalChange(for: tx, isDeleted: false)
         rule.lastPostedMonth = monthKey
-        saveAndRefresh()
+        trackLocalChange(for: rule, isDeleted: false)
+        try commitChanges(notifyLocalMutation: true)
     }
 
     func autoPostDueRecurringRulesIfNeeded(now: Date = Date()) {
@@ -695,6 +790,170 @@ final class LedgerStore {
         }
     }
 
+    // MARK: - 统一备份导入收口（禁止外部绕过 LedgerStore 直接写 ModelContext）
+
+    @discardableResult
+    func importLoanFromBackup(
+        uid: String,
+        direction: LoanDirection,
+        counterparty: String,
+        principalCents: Int64,
+        remainingCents: Int64,
+        createdAt: Date,
+        dueAt: Date?,
+        note: String,
+        paymentMethod: String,
+        linkedExpenseUid: String?,
+        status: LoanStatus
+    ) -> Bool {
+        if let existing = fetchLoan(uid: uid, includeDeleted: true) {
+            guard existing.isSoftDeleted else { return false }
+            existing.direction = direction
+            existing.counterparty = counterparty
+            existing.principalCents = principalCents
+            existing.remainingCents = remainingCents
+            existing.createdAt = createdAt
+            existing.dueAt = dueAt
+            existing.note = note
+            existing.paymentMethod = paymentMethod
+            existing.linkedExpenseUid = linkedExpenseUid
+            existing.status = status
+            trackLocalChange(for: existing, isDeleted: false)
+            return true
+        }
+        let record = LoanRecord(
+            uid: uid,
+            direction: direction,
+            counterparty: counterparty,
+            principalCents: principalCents,
+            remainingCents: remainingCents,
+            createdAt: createdAt,
+            dueAt: dueAt,
+            note: note,
+            paymentMethod: paymentMethod,
+            linkedExpenseUid: linkedExpenseUid,
+            status: status
+        )
+        modelContext.insert(record)
+        trackLocalChange(for: record, isDeleted: false)
+        return true
+    }
+
+    @discardableResult
+    func importTransactionFromBackup(
+        uid: String,
+        type: TransactionType,
+        cashFlowDirection: CashFlowDirection,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String,
+        fundingSource: String?,
+        transactionContent: String,
+        merchant: String,
+        merchantNote: String,
+        counterparty: String,
+        loanUid: String?,
+        parentTransactionUid: String?,
+        timestamp: Date,
+        source: TransactionSource,
+        externalDedupKey: String?,
+        tags: [String]
+    ) -> Bool {
+        if let existing = fetchTransaction(uid: uid, includeDeleted: true) {
+            guard existing.isSoftDeleted else { return false }
+            existing.type = type
+            existing.cashFlowDirection = cashFlowDirection
+            existing.amountCents = amountCents
+            existing.categoryId = categoryId
+            existing.paymentMethod = paymentMethod
+            existing.fundingSource = fundingSource
+            existing.transactionContent = transactionContent
+            existing.merchant = merchant
+            existing.merchantNote = merchantNote
+            existing.counterparty = counterparty
+            existing.loanUid = loanUid
+            existing.parentTransactionUid = parentTransactionUid
+            existing.timestamp = timestamp
+            existing.source = source
+            existing.externalDedupKey = externalDedupKey
+            existing.tags = tags
+            trackLocalChange(for: existing, isDeleted: false)
+            return true
+        }
+        let record = TransactionRecord(
+            uid: uid,
+            type: type,
+            cashFlowDirection: cashFlowDirection,
+            amountCents: amountCents,
+            categoryId: categoryId,
+            paymentMethod: paymentMethod,
+            fundingSource: fundingSource,
+            transactionContent: transactionContent,
+            merchant: merchant,
+            merchantNote: merchantNote,
+            counterparty: counterparty,
+            loanUid: loanUid,
+            parentTransactionUid: parentTransactionUid,
+            timestamp: timestamp,
+            source: source,
+            externalDedupKey: externalDedupKey,
+            tags: tags
+        )
+        modelContext.insert(record)
+        trackLocalChange(for: record, isDeleted: false)
+        return true
+    }
+
+    func upsertBudgetFromBackup(monthKey: String, categoryId: String?, monthlyLimitCents: Int64) {
+        let key = BudgetRecord.makeCompositeKey(monthKey: monthKey, categoryId: categoryId)
+        if let existing = fetchBudget(compositeKey: key, includeDeleted: true) {
+            existing.monthlyLimitCents = monthlyLimitCents
+            trackLocalChange(for: existing, isDeleted: false)
+        } else {
+            let created = BudgetRecord(monthKey: monthKey, categoryId: categoryId, monthlyLimitCents: monthlyLimitCents)
+            modelContext.insert(created)
+            trackLocalChange(for: created, isDeleted: false)
+        }
+    }
+
+    @discardableResult
+    func importRecurringRuleFromBackup(
+        uid: String,
+        title: String,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String,
+        dayOfMonth: Int,
+        isActive: Bool,
+        lastPostedMonth: String?
+    ) -> Bool {
+        if let existing = fetchRecurringRule(uid: uid, includeDeleted: true) {
+            guard existing.isSoftDeleted else { return false }
+            existing.title = title
+            existing.amountCents = amountCents
+            existing.categoryId = categoryId
+            existing.paymentMethod = paymentMethod
+            existing.dayOfMonth = min(max(dayOfMonth, 1), 28)
+            existing.isActive = isActive
+            existing.lastPostedMonth = lastPostedMonth
+            trackLocalChange(for: existing, isDeleted: false)
+            return true
+        }
+        let rule = RecurringRuleRecord(
+            uid: uid,
+            title: title,
+            amountCents: amountCents,
+            categoryId: categoryId,
+            paymentMethod: paymentMethod,
+            dayOfMonth: dayOfMonth,
+            isActive: isActive,
+            lastPostedMonth: lastPostedMonth
+        )
+        modelContext.insert(rule)
+        trackLocalChange(for: rule, isDeleted: false)
+        return true
+    }
+
     // MARK: - 演示数据与清空
 
     func loadDemoData() {
@@ -704,13 +963,33 @@ final class LedgerStore {
 
     func clearAllData() {
         do {
-            try modelContext.delete(model: TransactionRecord.self)
-            try modelContext.delete(model: BudgetRecord.self)
-            try modelContext.delete(model: LoanRecord.self)
-            try modelContext.delete(model: RecurringRuleRecord.self)
-            saveAndRefresh()
+            let activeTxs = try modelContext.fetch(
+                FetchDescriptor<TransactionRecord>(predicate: #Predicate { !$0.isSoftDeleted })
+            )
+            for item in activeTxs { trackLocalChange(for: item, isDeleted: true) }
+
+            let activeBudgets = try modelContext.fetch(
+                FetchDescriptor<BudgetRecord>(predicate: #Predicate { !$0.isSoftDeleted })
+            )
+            for item in activeBudgets {
+                item.monthlyLimitCents = 0
+                trackLocalChange(for: item, isDeleted: true)
+            }
+
+            let activeLoans = try modelContext.fetch(
+                FetchDescriptor<LoanRecord>(predicate: #Predicate { !$0.isSoftDeleted })
+            )
+            for item in activeLoans { trackLocalChange(for: item, isDeleted: true) }
+
+            let activeRules = try modelContext.fetch(
+                FetchDescriptor<RecurringRuleRecord>(predicate: #Predicate { !$0.isSoftDeleted })
+            )
+            for item in activeRules { trackLocalChange(for: item, isDeleted: true) }
+
+            try commitChanges(notifyLocalMutation: true)
             showToast("已清空全部账本数据")
         } catch {
+            modelContext.rollback()
             showToast("清空失败：\(error.localizedDescription)")
         }
     }
@@ -747,30 +1026,215 @@ final class LedgerStore {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    // MARK: - Private Fetch Helpers
+    // MARK: - 同步元数据原子追踪（同事务写入 Outbox）
+
+    func ensureSyncState() -> SyncStateRecord? {
+        guard supportsSyncMetadata else { return nil }
+        let predicate = #Predicate<SyncStateRecord> { $0.id == "default" }
+        if let existing = try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first {
+            if existing.localDeviceId.isEmpty {
+                existing.localDeviceId = SyncDeviceIdentity.generate(platform: "ios")
+            }
+            return existing
+        }
+        let created = SyncStateRecord()
+        modelContext.insert(created)
+        return created
+    }
+
+    func fetchPendingChanges() -> [SyncPendingChangeRecord] {
+        guard supportsSyncMetadata else { return [] }
+        let desc = FetchDescriptor<SyncPendingChangeRecord>(sortBy: [SortDescriptor(\.enqueuedAtMs, order: .forward)])
+        return (try? modelContext.fetch(desc)) ?? []
+    }
+
+    private func nextLocalClock(nowMs: Int64) -> (hlc: String, deviceId: String) {
+        if let state = ensureSyncState() {
+            let last = HybridLogicalClock.parse(state.lastHlc)
+            let next = HybridLogicalClock.tick(nowMs: nowMs, last: last, deviceId: state.localDeviceId)
+            state.lastHlc = next.formatted
+            return (next.formatted, state.localDeviceId)
+        }
+        let fallbackDev = "ios_local"
+        let next = HybridLogicalClock.tick(nowMs: nowMs, last: nil, deviceId: fallbackDev)
+        return (next.formatted, fallbackDev)
+    }
+
+    private func upsertOutboxEntry(
+        entityType: SyncEntityType,
+        entityId: String,
+        hlc: String,
+        revision: Int64,
+        baseRevision: Int64,
+        isDeleted: Bool,
+        nowMs: Int64
+    ) {
+        guard supportsSyncMetadata, !isApplyingRemoteSync else { return }
+        let key = SyncPendingChangeRecord.makeKey(entityTypeRaw: entityType.rawValue, entityId: entityId)
+        let predicate = #Predicate<SyncPendingChangeRecord> { $0.changeKey == key }
+        if let existing = try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first {
+            existing.hlc = hlc
+            existing.revision = revision
+            existing.isDeleted = isDeleted
+            existing.enqueuedAtMs = nowMs
+        } else {
+            let entry = SyncPendingChangeRecord(
+                entityTypeRaw: entityType.rawValue,
+                entityId: entityId,
+                hlc: hlc,
+                revision: revision,
+                baseRevision: baseRevision,
+                isDeleted: isDeleted,
+                enqueuedAtMs: nowMs
+            )
+            modelContext.insert(entry)
+        }
+    }
+
+    private func trackLocalChange(for record: TransactionRecord, isDeleted: Bool) {
+        let nowMs = SyncFileNaming.currentUtcMillis()
+        let baseRev = record.syncRevision
+        let clock = nextLocalClock(nowMs: nowMs)
+        if record.syncCreatedAtMs == 0 { record.syncCreatedAtMs = nowMs }
+        record.syncUpdatedAtMs = nowMs
+        record.syncHlc = clock.hlc
+        record.syncRevision = baseRev + 1
+        record.syncUpdatedByDeviceId = clock.deviceId
+        record.isSoftDeleted = isDeleted
+        record.deletedAtMs = isDeleted ? nowMs : nil
+        upsertOutboxEntry(
+            entityType: .transaction,
+            entityId: record.uid,
+            hlc: clock.hlc,
+            revision: record.syncRevision,
+            baseRevision: baseRev,
+            isDeleted: isDeleted,
+            nowMs: nowMs
+        )
+    }
+
+    private func trackLocalChange(for record: BudgetRecord, isDeleted: Bool) {
+        let nowMs = SyncFileNaming.currentUtcMillis()
+        let baseRev = record.syncRevision
+        let clock = nextLocalClock(nowMs: nowMs)
+        if record.syncCreatedAtMs == 0 { record.syncCreatedAtMs = nowMs }
+        record.syncUpdatedAtMs = nowMs
+        record.syncHlc = clock.hlc
+        record.syncRevision = baseRev + 1
+        record.syncUpdatedByDeviceId = clock.deviceId
+        record.isSoftDeleted = isDeleted
+        record.deletedAtMs = isDeleted ? nowMs : nil
+        upsertOutboxEntry(
+            entityType: .budget,
+            entityId: record.compositeKey,
+            hlc: clock.hlc,
+            revision: record.syncRevision,
+            baseRevision: baseRev,
+            isDeleted: isDeleted,
+            nowMs: nowMs
+        )
+    }
+
+    private func trackLocalChange(for record: LoanRecord, isDeleted: Bool) {
+        let nowMs = SyncFileNaming.currentUtcMillis()
+        let baseRev = record.syncRevision
+        let clock = nextLocalClock(nowMs: nowMs)
+        if record.syncCreatedAtMs == 0 { record.syncCreatedAtMs = nowMs }
+        record.syncUpdatedAtMs = nowMs
+        record.syncHlc = clock.hlc
+        record.syncRevision = baseRev + 1
+        record.syncUpdatedByDeviceId = clock.deviceId
+        record.isSoftDeleted = isDeleted
+        record.deletedAtMs = isDeleted ? nowMs : nil
+        upsertOutboxEntry(
+            entityType: .loan,
+            entityId: record.uid,
+            hlc: clock.hlc,
+            revision: record.syncRevision,
+            baseRevision: baseRev,
+            isDeleted: isDeleted,
+            nowMs: nowMs
+        )
+    }
+
+    private func trackLocalChange(for record: RecurringRuleRecord, isDeleted: Bool) {
+        let nowMs = SyncFileNaming.currentUtcMillis()
+        let baseRev = record.syncRevision
+        let clock = nextLocalClock(nowMs: nowMs)
+        if record.syncCreatedAtMs == 0 { record.syncCreatedAtMs = nowMs }
+        record.syncUpdatedAtMs = nowMs
+        record.syncHlc = clock.hlc
+        record.syncRevision = baseRev + 1
+        record.syncUpdatedByDeviceId = clock.deviceId
+        record.isSoftDeleted = isDeleted
+        record.deletedAtMs = isDeleted ? nowMs : nil
+        upsertOutboxEntry(
+            entityType: .recurringRule,
+            entityId: record.uid,
+            hlc: clock.hlc,
+            revision: record.syncRevision,
+            baseRevision: baseRev,
+            isDeleted: isDeleted,
+            nowMs: nowMs
+        )
+    }
+
+    // MARK: - 事务提交与查询
+
+    func commitChanges(notifyLocalMutation: Bool) throws {
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+        refreshAll()
+        if notifyLocalMutation && !isApplyingRemoteSync {
+            onLocalDataMutated?()
+        }
+    }
 
     func saveAndRefresh() {
-        try? modelContext.save()
-        refreshAll()
+        do {
+            try commitChanges(notifyLocalMutation: true)
+        } catch {
+            showToast("数据保存失败：\(error.localizedDescription)")
+        }
     }
 
-    func fetchTransaction(uid: String) -> TransactionRecord? {
-        let predicate = #Predicate<TransactionRecord> { $0.uid == uid }
+    func fetchTransaction(uid: String, includeDeleted: Bool = false) -> TransactionRecord? {
+        if includeDeleted {
+            let predicate = #Predicate<TransactionRecord> { $0.uid == uid }
+            return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
+        }
+        let predicate = #Predicate<TransactionRecord> { $0.uid == uid && !$0.isSoftDeleted }
         return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
     }
 
-    func fetchLoan(uid: String) -> LoanRecord? {
-        let predicate = #Predicate<LoanRecord> { $0.uid == uid }
+    func fetchLoan(uid: String, includeDeleted: Bool = false) -> LoanRecord? {
+        if includeDeleted {
+            let predicate = #Predicate<LoanRecord> { $0.uid == uid }
+            return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
+        }
+        let predicate = #Predicate<LoanRecord> { $0.uid == uid && !$0.isSoftDeleted }
         return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
     }
 
-    func fetchBudget(compositeKey: String) -> BudgetRecord? {
-        let predicate = #Predicate<BudgetRecord> { $0.compositeKey == compositeKey }
+    func fetchBudget(compositeKey: String, includeDeleted: Bool = false) -> BudgetRecord? {
+        if includeDeleted {
+            let predicate = #Predicate<BudgetRecord> { $0.compositeKey == compositeKey }
+            return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
+        }
+        let predicate = #Predicate<BudgetRecord> { $0.compositeKey == compositeKey && !$0.isSoftDeleted }
         return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
     }
 
-    func fetchRecurringRule(uid: String) -> RecurringRuleRecord? {
-        let predicate = #Predicate<RecurringRuleRecord> { $0.uid == uid }
+    func fetchRecurringRule(uid: String, includeDeleted: Bool = false) -> RecurringRuleRecord? {
+        if includeDeleted {
+            let predicate = #Predicate<RecurringRuleRecord> { $0.uid == uid }
+            return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
+        }
+        let predicate = #Predicate<RecurringRuleRecord> { $0.uid == uid && !$0.isSoftDeleted }
         return try? modelContext.fetch(FetchDescriptor(predicate: predicate)).first
     }
 }

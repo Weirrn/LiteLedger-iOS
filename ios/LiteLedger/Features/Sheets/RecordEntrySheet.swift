@@ -10,6 +10,8 @@ struct RecordEntrySheet: View {
     @FocusState private var field: Field?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.financeColors) private var financeColors
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
@@ -74,9 +76,34 @@ struct RecordEntrySheet: View {
         categoryId = rankedCategories.first(where: { $0.id == preferred })?.id ?? rankedCategories.first?.id ?? ""
     }
 
+    private var currentCategory: LedgerCategory {
+        if kind == .loan { return CategoryCatalog.loanCategory }
+        return CategoryCatalog.byId(categoryId, custom: preferences.customCategories)
+    }
+
+    private var currentKindAccent: Color {
+        switch kind {
+        case .expense: return financeColors.expense
+        case .income: return financeColors.income
+        case .loan: return financeColors.loan
+        }
+    }
+
+    private var recentMerchants: [String] {
+        Array(
+            ledgerStore.transactions
+                .prefix(100)
+                .map(\.merchantName)
+                .filter { !$0.isEmpty }
+                .uniquedNames
+                .prefix(20)
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                // 1. 类型、金额头区与高频分类网格
                 Section {
                     Picker("记账类型", selection: $kind) {
                         Text("支出").tag(EntryKind.expense)
@@ -84,6 +111,7 @@ struct RecordEntrySheet: View {
                         Text("借还").tag(EntryKind.loan)
                     }
                     .pickerStyle(.segmented)
+
                     if kind == .loan {
                         Picker("借还方向", selection: $loanDirection) {
                             ForEach(LoanDirection.allCases) { d in
@@ -92,48 +120,94 @@ struct RecordEntrySheet: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    HStack(spacing: 6) {
-                        Text("¥")
-                            .font(.system(.title, design: .rounded).weight(.bold))
-                            .foregroundStyle(.secondary)
-                        TextField("0.00", text: $amountText)
-                            .focused($field, equals: .amount)
-                            .keyboardType(.decimalPad)
-                            .ledgerAmount()
-                            .accessibilityLabel("金额，元")
+
+                    HStack(spacing: 14) {
+                        CategoryIconBadge(category: currentCategory, size: 42)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(kind == .loan ? loanDirection.displayLabel : currentCategory.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(currentKindAccent)
+                            HStack(spacing: 4) {
+                                Text("¥")
+                                    .font(.system(.title2, design: .rounded).weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                TextField("0.00", text: $amountText)
+                                    .focused($field, equals: .amount)
+                                    .keyboardType(.decimalPad)
+                                    .ledgerAmount()
+                                    .accessibilityLabel("金额，元")
+                            }
+                        }
                     }
+                    .padding(.vertical, 2)
+
                     if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
                         InputWarning("请输入大于零的金额，最多两位小数")
                     }
+
+                    if kind != .loan {
+                        CategoryIconGridPicker(
+                            categories: rankedCategories,
+                            selection: $categoryId,
+                            showAll: $showAllCategories,
+                            onToggleExpand: { field = nil }
+                        )
+                        .padding(.vertical, 2)
+                    }
+                }
+
+                // 2. 账单信息与支付方式（与编辑页保持统一 22pt 图标轴）
+                Section {
                     if kind != .loan {
                         HStack(spacing: 10) {
-                            Image(systemName: "storefront").foregroundStyle(.secondary).frame(width: 22)
+                            Image(systemName: "storefront")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22)
                             TextField(kind == .income ? "付款方" : "商家", text: $merchant)
                                 .focused($field, equals: .merchant)
                                 .font(.body.weight(.medium))
-                            Menu {
-                                ForEach(ledgerStore.transactions.prefix(100).map(\.merchantName).filter { !$0.isEmpty }.uniquedNames.prefix(20), id: \.self) { name in
-                                    Button(name) { merchant = name }
+                            if !recentMerchants.isEmpty {
+                                Menu {
+                                    ForEach(recentMerchants, id: \.self) { name in
+                                        Button(name) { merchant = name }
+                                    }
+                                } label: {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 32, height: 32)
+                                        .contentShape(Rectangle())
                                 }
-                            } label: {
-                                Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
+                                .accessibilityLabel("最近商家")
                             }
-                            .accessibilityLabel("最近商家")
                         }
-                        HStack(spacing: 10) {
-                            Image(systemName: "text.alignleft").foregroundStyle(.secondary).frame(width: 22)
-                            TextField("交易内容", text: $transactionContent, axis: .vertical)
+
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "text.alignleft")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                            TextField("交易内容（商品或服务）", text: $transactionContent, axis: .vertical)
                                 .focused($field, equals: .content)
                                 .lineLimit(1...3)
                         }
-                        categoryGrid
                     }
+
                     shortcuts
-                    FundingSourceField(selection: $fundingSource, sources: suggestedSources)
-                        .font(.subheadline)
-                    HStack(spacing: 10) {
-                        Image(systemName: "note.text").foregroundStyle(.secondary).frame(width: 22)
-                        TextField("添加备注", text: $merchantNote, axis: .vertical)
+
+                    FundingSourceField(
+                        selection: $fundingSource,
+                        sources: suggestedSources,
+                        placeholder: "资金来源（如零钱、信用卡）"
+                    )
+
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "note.text")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                        TextField("补充备注", text: $merchantNote, axis: .vertical)
                             .focused($field, equals: .note)
                             .lineLimit(1...3)
                     }
@@ -141,9 +215,23 @@ struct RecordEntrySheet: View {
 
                 if kind == .loan {
                     Section("借还对象与期限") {
-                        TextField("对方姓名/称呼（必填）", text: $loanCounterparty)
-                            .focused($field, equals: .loanPerson)
-                        Toggle("设置预计归还日期", isOn: $hasDueDate)
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.2")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22)
+                            TextField("对方姓名或称呼（必填）", text: $loanCounterparty)
+                                .focused($field, equals: .loanPerson)
+                        }
+                        Toggle(isOn: $hasDueDate) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "calendar.badge.clock")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22)
+                                Text("设置预计归还日期")
+                            }
+                        }
                         if hasDueDate {
                             DatePicker("预计日期", selection: $loanDueDate, displayedComponents: .date)
                         }
@@ -154,14 +242,17 @@ struct RecordEntrySheet: View {
                             TagSelectionSectionContent(
                                 preferences: preferences,
                                 selectedTags: $selectedTags,
-                                onOpenManageTags: { showTagManager = true }
+                                onOpenManageTags: {
+                                    field = nil
+                                    showTagManager = true
+                                }
                             )
                         }
                     }
                     extraDetails
                 }
             }
-            .listSectionSpacing(12)
+            .listSectionSpacing(14)
             .onChange(of: kind) { _, new in
                 if field != .amount { field = nil }
                 showAllCategories = false
@@ -262,71 +353,6 @@ struct RecordEntrySheet: View {
         }
     }
 
-    private var categoryColumns: Int {
-        if typeSize.isAccessibilitySize { return 2 }
-        return typeSize >= .xLarge ? 4 : 5
-    }
-
-    private var visibleCategories: [LedgerCategory] {
-        let capacity = categoryColumns * 2
-        guard !showAllCategories, rankedCategories.count > capacity else { return rankedCategories }
-        var visible = Array(rankedCategories.prefix(capacity - 1))
-        if !visible.contains(where: { $0.id == categoryId }),
-           let selected = rankedCategories.first(where: { $0.id == categoryId }) {
-            visible[visible.count - 1] = selected
-        }
-        return visible
-    }
-
-    private var categoryGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: categoryColumns), spacing: 8) {
-            ForEach(visibleCategories) { cat in
-                let isSelected = categoryId == cat.id
-                Button {
-                    categoryId = cat.id
-                } label: {
-                    VStack(spacing: 5) {
-                        CategoryIconBadge(category: cat, size: 34)
-                            .overlay(alignment: .bottomTrailing) {
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(Color(.systemBackground), Color.accentColor)
-                                        .font(.body)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                        Text(cat.name)
-                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 1)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-            if rankedCategories.count > categoryColumns * 2 {
-                Button {
-                    field = nil
-                    showAllCategories.toggle()
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: showAllCategories ? "chevron.up" : "ellipsis")
-                            .frame(width: 34, height: 34)
-                            .background(Color(.quaternarySystemFill), in: Circle())
-                        Text(showAllCategories ? "收起" : "更多")
-                            .font(.caption)
-                    }
-                }
-                .buttonStyle(.borderless)
-            }
-        }
-    }
-
     private var suggestedSources: [String] {
         let recent = ledgerStore.transactions.lazy
             .filter { $0.paymentMethod == paymentMethod && !$0.fundingSource.isEmpty }
@@ -335,56 +361,99 @@ struct RecordEntrySheet: View {
         return (Array(recent) + preferences.fundingSources).uniquedNames
     }
 
-    private var shortcuts: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            Menu {
-                Picker("支付方式", selection: $paymentMethod) {
-                    Text("不填").tag("")
-                    ForEach((preferences.paymentMethods + [paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { method in
-                        Text(method).tag(method)
-                    }
+    private func shortcutCapsule(icon: String, title: String, active: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+            Text(title)
+                .font(.footnote.weight(.medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(active ? Color.accentColor : Color.primary)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(
+            active ? Color.accentColor.opacity(0.12) : Color(.tertiarySystemFill),
+            in: Capsule()
+        )
+        .contentShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var shortcutItems: some View {
+        Menu {
+            Picker("支付方式", selection: $paymentMethod) {
+                Text("不填").tag("")
+                ForEach((preferences.paymentMethods + [paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { method in
+                    Text(method).tag(method)
                 }
-            } label: {
-                Label(paymentMethod.isEmpty ? "支付方式" : paymentMethod, systemImage: "creditcard")
-                    .lineLimit(1)
-                    .frame(minHeight: 44)
             }
-            .accessibilityLabel("支付方式，\(paymentMethod.isEmpty ? "不填" : paymentMethod)")
+        } label: {
+            shortcutCapsule(
+                icon: "creditcard",
+                title: paymentMethod.isEmpty ? "支付方式" : paymentMethod,
+                active: !paymentMethod.isEmpty
+            )
+        }
+        .accessibilityLabel("支付方式，\(paymentMethod.isEmpty ? "不填" : paymentMethod)")
+
+        Button {
+            field = nil
+            showDate = true
+        } label: {
+            shortcutCapsule(
+                icon: "calendar",
+                title: Calendar.current.isDateInToday(timestamp) ? "今天" : timestamp.formatted(.dateTime.month().day()),
+                active: !Calendar.current.isDateInToday(timestamp)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(timestamp.formatted())
+        .popover(isPresented: $showDate) {
+            VStack(spacing: 16) {
+                DatePicker("交易时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                Button("完成") { showDate = false }
+                    .ledgerAction()
+            }
+            .padding()
+            .presentationDetents([.medium, .large])
+        }
+
+        if kind != .loan {
             Button {
                 field = nil
-                showDate = true
-            } label: {
-                Label(Calendar.current.isDateInToday(timestamp) ? "今天" : timestamp.formatted(.dateTime.month().day()), systemImage: "calendar")
-                    .frame(minHeight: 44)
-            }
-            .accessibilityValue(timestamp.formatted())
-            .popover(isPresented: $showDate) {
-                VStack(spacing: 16) {
-                    DatePicker("交易时间", selection: $timestamp, displayedComponents: [.date, .hourAndMinute])
-                        .datePickerStyle(.wheel)
-                        .labelsHidden()
-                    Button("完成") { showDate = false }
-                        .ledgerAction()
-                }
-                .padding()
-                .presentationDetents([.medium, .large])
-            }
-            if kind != .loan {
-                Button {
-                    field = nil
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
                     showTags.toggle()
-                } label: {
-                    Label(selectedTags.isEmpty ? "标签" : "标签 \(selectedTags.count)", systemImage: showTags ? "tag.fill" : "tag")
-                        .frame(minHeight: 44)
                 }
+            } label: {
+                shortcutCapsule(
+                    icon: showTags || !selectedTags.isEmpty ? "tag.fill" : "tag",
+                    title: selectedTags.isEmpty ? "标签" : "标签 \(selectedTags.count)",
+                    active: showTags || !selectedTags.isEmpty
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var shortcuts: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) {
+                shortcutItems
+            }
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    shortcutItems
+                }
+                .padding(.vertical, 2)
             }
         }
-        .buttonStyle(.borderless)
-        .font(.subheadline)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var detailSummary: String {
