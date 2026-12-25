@@ -1481,9 +1481,6 @@ final class SyncRepository {
             target.syncUpdatedByDeviceId = rec.updatedByDeviceId
             target.isSoftDeleted = rec.isDeleted
             target.deletedAtMs = rec.isDeleted ? (rec.deletedAtMs ?? rec.updatedAtMs) : nil
-            if !rec.isDeleted {
-                target.isPurgedFromTrash = false
-            }
         } else if rec.isDeleted, let existing {
             existing.syncUpdatedAtMs = rec.updatedAtMs
             existing.syncHlc = rec.hlc
@@ -1526,9 +1523,6 @@ final class SyncRepository {
             target.syncUpdatedByDeviceId = rec.updatedByDeviceId
             target.isSoftDeleted = rec.isDeleted
             target.deletedAtMs = rec.isDeleted ? (rec.deletedAtMs ?? rec.updatedAtMs) : nil
-            if !rec.isDeleted {
-                target.isPurgedFromTrash = false
-            }
         } else if rec.isDeleted, let existing {
             existing.syncUpdatedAtMs = rec.updatedAtMs
             existing.syncHlc = rec.hlc

@@ -14,7 +14,7 @@ struct ScheduledRecurringReminderPayload: Equatable, Sendable {
 @MainActor
 final class RecurringReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
     static let shared = RecurringReminderScheduler()
-    static let identifierPrefix = "liteledger.recurring."
+    nonisolated static let identifierPrefix = "liteledger.recurring."
 
     private var isDelegateInstalled = false
 
