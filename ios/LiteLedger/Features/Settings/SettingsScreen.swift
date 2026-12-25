@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     let themeStore: ThemeStore
     let aiConfigStore: AiConfigStore
     let syncScheduler: SyncScheduler
+    let autoAccountingCoordinator: AutoAccountingCoordinator
     let onOpenAiSettings: () -> Void
     let onOpenCustomCategories: () -> Void
     let onOpenPaymentMethods: () -> Void
@@ -19,6 +20,7 @@ struct SettingsScreen: View {
     let onOpenBillImport: () -> Void
     let onOpenLoans: () -> Void
     let onTriggerQuickCapture: (CaptureInput) -> Void
+    let onOpenAutoAccountingBatch: () -> Void
 
     @State private var exportDocument: LedgerExportDocument?
     @State private var exportContentType: UTType = .json
@@ -49,6 +51,20 @@ struct SettingsScreen: View {
         return "本地 OCR"
     }
 
+    private var autoAccountingTrailingInfo: (text: String?, badge: String?) {
+        let pending = autoAccountingCoordinator.pendingTasks.count
+        if pending > 0 {
+            return (nil, "\(pending) 笔待入账")
+        }
+        if autoAccountingCoordinator.settings.isEnabled && autoAccountingCoordinator.authorizationStatus.needsAttention {
+            return (nil, autoAccountingCoordinator.authorizationStatus.label)
+        }
+        if autoAccountingCoordinator.settings.isEnabled && autoAccountingCoordinator.authorizationStatus == .authorized {
+            return ("已开启", nil)
+        }
+        return ("未开启", nil)
+    }
+
     var body: some View {
         @Bindable var prefs = preferences
 
@@ -60,8 +76,30 @@ struct SettingsScreen: View {
             .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
             .listRowBackground(SummaryBackground())
 
-            // 2. 快捷记账（含识图配置、iOS 快捷指令与操作按钮、高频模板）
+            // 2. 快捷记账（含自动记账、识图配置、iOS 快捷指令与操作按钮、高频模板）
             Section("快捷记账") {
+                NavigationLink {
+                    AutoAccountingSettingsView(
+                        coordinator: autoAccountingCoordinator,
+                        ledgerStore: ledgerStore,
+                        preferences: preferences,
+                        aiConfigStore: aiConfigStore,
+                        onOpenAiSettings: onOpenAiSettings,
+                        onOpenBatchConfirm: onOpenAutoAccountingBatch
+                    )
+                } label: {
+                    let info = autoAccountingTrailingInfo
+                    SettingsActionRow(
+                        icon: "viewfinder.circle.fill",
+                        iconColor: .teal,
+                        title: "自动记账",
+                        subtitle: "双击背面截屏存文件夹 · 后台识别批量入账",
+                        trailingText: info.text,
+                        trailingBadge: info.badge,
+                        showChevron: false
+                    )
+                }
+
                 Button(action: onOpenAiSettings) {
                     SettingsActionRow(
                         icon: "sparkles",

@@ -357,24 +357,100 @@ struct ReceiptAttachmentSectionContent: View {
     }
 }
 
-/// 全屏查看票据附件照片
+/// 全屏查看票据附件 / 交易凭证照片（支持双指缩放、双击放大与拖拽浏览）
 struct FullScreenReceiptViewer: View {
     @Environment(\.dismiss) private var dismiss
     let image: UIImage
+    var title: String = "交易凭证"
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    private let minScale: CGFloat = 1.0
+    private let maxScale: CGFloat = 4.5
 
     var body: some View {
         NavigationStack {
-            ScrollView([.horizontal, .vertical]) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(16)
+            GeometryReader { proxy in
+                let size = proxy.size
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnifyGesture()
+                                .onChanged { value in
+                                    let proposed = lastScale * value.magnification
+                                    scale = min(max(proposed, minScale), maxScale)
+                                }
+                                .onEnded { _ in
+                                    lastScale = scale
+                                    if scale <= 1.01 {
+                                        withAnimation(.snappy(duration: 0.22)) {
+                                            scale = 1.0
+                                            lastScale = 1.0
+                                            offset = .zero
+                                            lastOffset = .zero
+                                        }
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    guard scale > 1.01 else { return }
+                                    let maxX = (size.width * (scale - 1)) / 2
+                                    let maxY = (size.height * (scale - 1)) / 2
+                                    let nextW = lastOffset.width + value.translation.width
+                                    let nextH = lastOffset.height + value.translation.height
+                                    offset = CGSize(
+                                        width: min(max(nextW, -maxX), maxX),
+                                        height: min(max(nextH, -maxY), maxY)
+                                    )
+                                }
+                                .onEnded { _ in
+                                    lastOffset = offset
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy(duration: 0.24)) {
+                                if scale > 1.05 {
+                                    scale = 1.0
+                                    lastScale = 1.0
+                                    offset = .zero
+                                    lastOffset = .zero
+                                } else {
+                                    scale = 2.4
+                                    lastScale = 2.4
+                                }
+                            }
+                        }
+                }
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("票据附件")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.black.opacity(0.75), for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if scale > 1.05 {
+                        Button("重置") {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                scale = 1.0
+                                lastScale = 1.0
+                                offset = .zero
+                                lastOffset = .zero
+                            }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }

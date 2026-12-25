@@ -422,6 +422,8 @@ final class SyncRepository {
         var result: [LocalReceiptCandidate] = []
         for tx in activeTxs {
             guard let path = tx.receiptLocalPath, !path.isEmpty else { continue }
+            // 自动记账原始支付截图默认仅保存本机，禁止未经授权上传至 WebDAV
+            guard !ReceiptPhotoStore.isAutoAccountingVoucher(path) else { continue }
             result.append(LocalReceiptCandidate(transactionUid: tx.uid, localPath: path, existingSha256: tx.receiptSha256))
             if result.count >= limit { break }
         }

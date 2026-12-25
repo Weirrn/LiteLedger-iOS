@@ -25,8 +25,10 @@ enum BillParser {
     ]
 
     private static let ignoreAmountKeywords = [
-        "余额", "可用额度", "剩余额度", "积分", "会员卡号", "卡号", "单号", "订单号", "订单编号",
-        "手机号", "电话", "原价", "商品金额", "商品总额", "立减", "优惠", "满减", "折扣", "红包", "抵扣"
+        "余额", "可用额度", "剩余额度", "账户余额", "零钱余额", "积分", "会员卡号", "卡号", "尾号",
+        "单号", "订单号", "订单编号", "商户单号", "交易单号",
+        "手机号", "电话", "原价", "商品金额", "商品总额", "立减", "立省", "优惠", "优惠券",
+        "代金券", "满减", "折扣", "红包", "抵扣", "补贴", "手续费", "返现"
     ]
 
     private static let refundKeywords = [
@@ -55,11 +57,14 @@ enum BillParser {
     ]
 
     private static let billContextKeywords = [
-        "微信支付", "支付宝", "支付成功", "付款成功", "交易成功", "账单详情", "收款成功", "退款成功",
+        "微信支付", "支付宝", "支付成功", "付款成功", "交易成功", "消费成功", "扣款成功", "动账通知",
+        "账单详情", "收款成功", "退款成功",
         "实付", "实付款", "实际支付", "付款方式", "支付方式", "支付时间", "交易时间", "创建时间",
         "收款商户", "收款方", "商户名称", "商户全称", "交易单号", "商户单号", "订单号", "订单编号",
         "零钱", "零钱通", "余额宝", "花呗", "信用卡", "储蓄卡", "小票", "合计", "总计", "原价", "立减",
-        "微信转账", "支付宝转账", "电子行程单", "账单凭证", "消费金额", "转账金额", "退款金额"
+        "微信转账", "支付宝转账", "电子行程单", "账单凭证", "消费金额", "转账金额", "退款金额",
+        "云闪付", "apple pay", "工商银行", "招商银行", "建设银行", "农业银行", "中国银行",
+        "交通银行", "邮储银行", "平安银行", "中信银行", "浦发银行", "兴业银行", "光大银行", "民生银行"
     ]
 
     static func parse(
@@ -71,7 +76,9 @@ enum BillParser {
         existingTransactions: [TransactionSnapshot] = [],
         platformHint: PaymentPlatform? = nil,
         entrySource: CaptureEntrySource = .photoLibrary,
-        now: Date = Date()
+        now: Date = Date(),
+        fallbackCaptureDate: Date? = nil,
+        fallbackTimeSource: TransactionTimeSource = .fallbackCurrentTime
     ) -> BillRecognitionResult {
         let normalized = TextNormalizer.normalize(document: document)
         let rawText = normalized.cleanedText
@@ -125,7 +132,9 @@ enum BillParser {
         }
 
         // 2. 待支付 / 未付款拦截（前提是未出现明确的已支付/支付成功信号）
-        let hasSucceededSignal = rawText.contains("支付成功") || rawText.contains("付款成功") || rawText.contains("交易成功") || rawText.contains("退款成功") || rawText.contains("收款成功")
+        let hasSucceededSignal = rawText.contains("支付成功") || rawText.contains("付款成功")
+            || rawText.contains("交易成功") || rawText.contains("消费成功") || rawText.contains("扣款成功")
+            || rawText.contains("退款成功") || rawText.contains("收款成功")
         if !hasSucceededSignal && pendingPaymentKeywords.contains(where: { rawText.contains($0) }) {
             return BillRecognitionResult(
                 isBill: false,
@@ -147,7 +156,15 @@ enum BillParser {
             )
         }
 
-        let lines = normalized.document.lines.map(\.text)
+        let ocrLines = normalized.document.lines
+        // 若存在 Vision 坐标信息，将同一水平行的「左侧标签 + 右侧数值」合并成更准确的键值对供商户/时间/方式提取
+        let layoutMergedOcrLines = mergeHorizontalRowPairs(
+            ocrLines,
+            imageWidth: normalized.document.imageWidth,
+            imageHeight: normalized.document.imageHeight
+        )
+        let lines = layoutMergedOcrLines.map(\.text)
+        let mergedRawText = lines.joined(separator: "\n")
 
         // 3. 检测是否为多笔账单列表（微信/支付宝/银行明细长截图）
         let multiDrafts = tryParseMultiBillList(
@@ -184,8 +201,14 @@ enum BillParser {
         }
 
         // 4. 非有效支付/交易页面拦截
-        let hasBillContext = hasValidBillContext(rawText: rawText, platform: detectedPlatform)
-        let amountOutcome = extractAmounts(lines: lines, rawText: rawText)
+        let hasBillContext = hasValidBillContext(rawText: mergedRawText, platform: detectedPlatform)
+        let amountOutcome = extractAmounts(
+            lines: lines,
+            ocrLines: ocrLines,
+            imageWidth: normalized.document.imageWidth,
+            imageHeight: normalized.document.imageHeight,
+            rawText: mergedRawText
+        )
         guard hasBillContext, amountOutcome.actual > 0 else {
             let warning = hasBillContext
                 ? "未能从页面定位有效实付金额，可手动记账或尝试云端 AI 识别。"
@@ -211,19 +234,31 @@ enum BillParser {
         }
 
         // 5. 单笔支付页 / 账单详情解析
-        let typeOutcome = detectTransactionTypeAndNotice(rawText: rawText)
+        let typeOutcome = detectTransactionTypeAndNotice(rawText: mergedRawText)
         let merchant = extractMerchant(lines: lines)
         let itemDescription = extractItemDescription(lines: lines, merchant: merchant)
-        let paymentMethod = normalizePaymentMethod(rawText: rawText, platform: detectedPlatform, available: paymentMethods)
-        let txDate = extractDate(rawText: rawText, now: now)
-        let txId = extractTransactionId(rawText: rawText)
+        let paymentMethod = normalizePaymentMethod(rawText: mergedRawText, platform: detectedPlatform, available: paymentMethods)
+        let extractedDate = extractDate(rawText: mergedRawText, now: now)
+        let resolvedDate: Date
+        let resolvedTimeSource: TransactionTimeSource
+        if let extractedDate {
+            resolvedDate = extractedDate
+            resolvedTimeSource = .ocrExtracted
+        } else if let fallbackCaptureDate {
+            resolvedDate = fallbackCaptureDate
+            resolvedTimeSource = fallbackTimeSource
+        } else {
+            resolvedDate = now
+            resolvedTimeSource = .fallbackCurrentTime
+        }
+        let txId = extractTransactionId(rawText: mergedRawText)
         let statusHint: TransactionStatusHint = typeOutcome.type == .refund ? .refunded : (hasSucceededSignal ? .succeeded : .unknown)
 
         // 6. 4 级分类中的前 3 级纯本地匹配（用户商户规则 -> 历史账单 -> 本地关键词）
         let catMatch = MerchantCategoryMatcher.resolve(
             type: typeOutcome.type,
             merchant: merchant,
-            contextText: "\(itemDescription) \(rawText)",
+            contextText: "\(itemDescription) \(mergedRawText)",
             userRules: merchantRules,
             existingTransactions: existingTransactions,
             customCategories: customCategories
@@ -233,7 +268,7 @@ enum BillParser {
         if amountOutcome.isAmbiguous { uncertain.append("amount") }
         if typeOutcome.needsTypeReview { uncertain.append("type") }
         if merchant.isEmpty { uncertain.append("merchant") }
-        if txDate == nil { uncertain.append("transactionTime") }
+        if extractedDate == nil { uncertain.append("transactionTime") }
         if !catMatch.matchedByRule { uncertain.append("category") }
 
         var notices: [String] = []
@@ -242,6 +277,9 @@ enum BillParser {
         }
         if let typeNotice = typeOutcome.notice {
             notices.append(typeNotice)
+        }
+        if extractedDate == nil, let timeHint = resolvedTimeSource.displayHint, fallbackCaptureDate != nil {
+            notices.append(timeHint)
         }
 
         var confidence = catMatch.matchedByRule ? 0.88 : 0.72
@@ -257,9 +295,9 @@ enum BillParser {
                 categoryId: catMatch.categoryId,
                 categoryName: catMatch.categoryName,
                 paymentMethod: paymentMethod,
-                fundingSource: extractFundingSource(rawText),
+                fundingSource: extractFundingSource(mergedRawText),
                 transactionContent: itemDescription,
-                transactionDate: txDate ?? now,
+                transactionDate: resolvedDate,
                 originalAmountCents: amountOutcome.original,
                 discountCents: amountOutcome.discount,
                 remark: "",
@@ -271,6 +309,7 @@ enum BillParser {
                 statusHint: statusHint,
                 categoryMatchSource: catMatch.source,
                 entrySource: entrySource,
+                timeSource: resolvedTimeSource,
                 specialScenarioNotice: notices.isEmpty ? nil : notices.joined(separator: "；")
             ),
             customCategories: customCategories
@@ -463,7 +502,13 @@ enum BillParser {
         let isAmbiguous: Bool
     }
 
-    private static func extractAmounts(lines: [String], rawText: String) -> AmountExtractionOutcome {
+    private static func extractAmounts(
+        lines: [String],
+        ocrLines: [OcrTextLine],
+        imageWidth: Int,
+        imageHeight: Int,
+        rawText: String
+    ) -> AmountExtractionOutcome {
         var actualCents: Int64 = 0
         var originalCents: Int64 = 0
         var discountCents: Int64 = 0
@@ -492,6 +537,27 @@ enum BillParser {
                     }
                 }
             }
+        }
+
+        // 若没有明确实付标签且具备 Vision 边界框信息，优先结合字号高度、页面位置和关键词邻近度锁定真实支付主金额
+        if actualCents == 0,
+           let layoutHero = resolveHeroAmountByLayout(
+               ocrLines: ocrLines,
+               imageWidth: imageWidth,
+               imageHeight: imageHeight,
+               originalCents: originalCents,
+               discountCents: discountCents
+           ) {
+            var resolvedDiscount = discountCents
+            if originalCents > layoutHero.amountCents && resolvedDiscount == 0 {
+                resolvedDiscount = originalCents - layoutHero.amountCents
+            }
+            return AmountExtractionOutcome(
+                actual: layoutHero.amountCents,
+                original: originalCents,
+                discount: resolvedDiscount,
+                isAmbiguous: layoutHero.isAmbiguous
+            )
         }
 
         // 若没有直接实付锚点，扫描候选金额（保留顺序并排除余额/优惠/原价行）
@@ -580,6 +646,184 @@ enum BillParser {
             original: originalCents,
             discount: discountCents,
             isAmbiguous: false
+        )
+    }
+
+    // MARK: - Vision 边界框布局分析（同行键值合并 + 主金额视觉显著度评分）
+
+    private static func mergeHorizontalRowPairs(
+        _ ocrLines: [OcrTextLine],
+        imageWidth: Int,
+        imageHeight: Int
+    ) -> [OcrTextLine] {
+        guard imageWidth > 0, imageHeight > 0,
+              ocrLines.contains(where: { $0.boundingBox != nil }) else {
+            return ocrLines
+        }
+
+        let sorted = ocrLines.sorted { lhs, rhs in
+            let ly = lhs.boundingBox?.centerY ?? 0
+            let ry = rhs.boundingBox?.centerY ?? 0
+            if abs(ly - ry) <= 14 {
+                return (lhs.boundingBox?.left ?? 0) < (rhs.boundingBox?.left ?? 0)
+            }
+            return ly < ry
+        }
+
+        var merged: [OcrTextLine] = []
+        var idx = 0
+        while idx < sorted.count {
+            let current = sorted[idx]
+            guard let boxA = current.boundingBox,
+                  idx + 1 < sorted.count,
+                  let boxB = sorted[idx + 1].boundingBox else {
+                merged.append(current)
+                idx += 1
+                continue
+            }
+
+            let maxH = max(boxA.height, boxB.height, 16)
+            let sameRow = abs(boxA.centerY - boxB.centerY) <= Int(Double(maxH) * 0.65)
+            let leftIsShortLabel = current.text.count <= 10 && boxA.right <= boxB.left + 20
+            let similarHeight = Double(max(boxA.height, boxB.height)) / Double(max(1, min(boxA.height, boxB.height))) <= 1.65
+
+            if sameRow && leftIsShortLabel && similarHeight {
+                let combinedBox = OcrBoundingBox(
+                    left: min(boxA.left, boxB.left),
+                    top: min(boxA.top, boxB.top),
+                    right: max(boxA.right, boxB.right),
+                    bottom: max(boxA.bottom, boxB.bottom)
+                )
+                merged.append(
+                    OcrTextLine(
+                        text: "\(current.text) \(sorted[idx + 1].text)",
+                        boundingBox: combinedBox,
+                        confidence: min(current.confidence ?? 1.0, sorted[idx + 1].confidence ?? 1.0)
+                    )
+                )
+                idx += 2
+            } else {
+                merged.append(current)
+                idx += 1
+            }
+        }
+        return merged
+    }
+
+    private struct LayoutHeroAmountCandidate {
+        let amountCents: Int64
+        let score: Double
+        let heightRatio: Double
+        let isAmbiguous: Bool
+    }
+
+    private static func resolveHeroAmountByLayout(
+        ocrLines: [OcrTextLine],
+        imageWidth: Int,
+        imageHeight: Int,
+        originalCents: Int64,
+        discountCents: Int64
+    ) -> LayoutHeroAmountCandidate? {
+        guard imageWidth > 0, imageHeight > 0 else { return nil }
+        let boxedLines = ocrLines.compactMap { line -> (line: OcrTextLine, box: OcrBoundingBox)? in
+            guard let box = line.boundingBox, box.height > 0 else { return nil }
+            return (line, box)
+        }
+        guard boxedLines.count >= 2 else { return nil }
+
+        let heights = boxedLines.map { Double($0.box.height) }.sorted()
+        let medianHeight = max(12.0, heights[heights.count / 2])
+
+        let successAnchorYs = boxedLines.compactMap { entry -> Int? in
+            let t = entry.line.text
+            if t.contains("支付成功") || t.contains("付款成功") || t.contains("交易成功")
+                || t.contains("收款成功") || t.contains("退款成功") || t.contains("消费成功")
+                || t.contains("扣款成功") || t.contains("已收钱") || t.contains("微信支付") || t.contains("支付宝") {
+                return entry.box.centerY
+            }
+            return nil
+        }
+
+        var scored: [(cents: Int64, score: Double, heightRatio: Double)] = []
+        let expectedActual = (originalCents > 0 && discountCents > 0 && originalCents > discountCents)
+            ? (originalCents - discountCents)
+            : nil
+
+        for (idx, entry) in boxedLines.enumerated() {
+            let text = entry.line.text
+            let box = entry.box
+            if ignoreAmountKeywords.contains(where: { text.contains($0) }) { continue }
+
+            let amounts = allAmountCents(in: text)
+            guard !amounts.isEmpty else { continue }
+
+            // 排除同行左侧带“余额 / 优惠 / 原价 / 积分 / 红包 / 尾号”等标签的数值框
+            let sameRowIgnore = boxedLines.contains { other in
+                guard other.box.centerY != box.centerY || other.box.left != box.left else { return false }
+                let yDelta = abs(other.box.centerY - box.centerY)
+                let sameRow = yDelta <= Int(Double(max(box.height, other.box.height)) * 0.7)
+                return sameRow && ignoreAmountKeywords.contains(where: { other.line.text.contains($0) })
+            }
+            if sameRowIgnore { continue }
+
+            let prevText = idx > 0 ? boxedLines[idx - 1].line.text : ""
+            if isStandaloneAmountLine(text) && ignoreAmountKeywords.contains(where: { prevText.contains($0) }) {
+                continue
+            }
+
+            let heightRatio = Double(box.height) / medianHeight
+            let relY = Double(box.centerY) / Double(imageHeight)
+            let centerOffsetRatio = abs(Double(box.centerX) - Double(imageWidth) / 2.0) / Double(imageWidth)
+
+            var score = 0.0
+            if isStandaloneAmountLine(text) { score += 28 }
+            if text.contains("¥") || text.contains("￥") { score += 16 }
+            if heightRatio >= 2.2 {
+                score += 48
+            } else if heightRatio >= 1.55 {
+                score += 34
+            } else if heightRatio >= 1.25 {
+                score += 14
+            }
+            if relY >= 0.08 && relY <= 0.56 { score += 14 }
+            if centerOffsetRatio <= 0.28 { score += 12 }
+
+            // 若紧邻支付成功锚点下方（或附近），大幅加分
+            if let nearestAnchorY = successAnchorYs.min(by: { abs($0 - box.centerY) < abs($1 - box.centerY) }) {
+                let deltaY = box.centerY - nearestAnchorY
+                if deltaY >= -Int(medianHeight * 2) && deltaY <= Int(Double(imageHeight) * 0.28) {
+                    score += 18
+                }
+            }
+
+            // 避免把单条金额候选之外的纯原价或优惠额当成主金额
+            for cents in amounts {
+                var itemScore = score
+                if let expectedActual, cents == expectedActual {
+                    itemScore += 45
+                }
+                if originalCents > 0 && cents == originalCents && expectedActual != nil {
+                    itemScore -= 30
+                }
+                if discountCents > 0 && cents == discountCents && expectedActual != nil {
+                    itemScore -= 35
+                }
+                scored.append((cents: cents, score: itemScore, heightRatio: heightRatio))
+            }
+        }
+
+        guard let best = scored.max(by: { $0.score < $1.score }) else { return nil }
+        // 仅当视觉显著度明显（大字号或居中孤立大主金额且分值足够高）才采用布局判定
+        guard best.score >= 52 && (best.heightRatio >= 1.45 || expectedActual == best.cents) else {
+            return nil
+        }
+
+        let competing = scored.filter { $0.cents != best.cents && $0.score >= best.score - 18 }
+        return LayoutHeroAmountCandidate(
+            amountCents: best.cents,
+            score: best.score,
+            heightRatio: best.heightRatio,
+            isAmbiguous: !competing.isEmpty
         )
     }
 

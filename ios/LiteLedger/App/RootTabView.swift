@@ -45,6 +45,8 @@ enum ActiveSheet: Identifiable {
     case tagManagement
     case scanReceipt(token: UUID = UUID(), initialImageData: Data? = nil, autoOpenCamera: Bool = false)
     case quickCapture(sessionId: UUID)
+    case autoAccountingBatch
+    case autoAccountingSettings
     case aiSettings
     case importBills
 
@@ -61,6 +63,8 @@ enum ActiveSheet: Identifiable {
         case .tagManagement: return "tag_management"
         case .scanReceipt(let token, _, _): return "scan_receipt_\(token.uuidString)"
         case .quickCapture(let sessionId): return "quick_capture_\(sessionId.uuidString)"
+        case .autoAccountingBatch: return "auto_accounting_batch"
+        case .autoAccountingSettings: return "auto_accounting_settings"
         case .aiSettings: return "ai_settings"
         case .importBills: return "import_bills"
         }
@@ -73,6 +77,7 @@ struct RootTabView: View {
     let themeStore: ThemeStore
     let aiConfigStore: AiConfigStore
     let syncScheduler: SyncScheduler
+    let autoAccountingCoordinator: AutoAccountingCoordinator
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab: AppTab = .ledger
@@ -110,6 +115,14 @@ struct RootTabView: View {
                         },
                         onRequestRefund: { tx in
                             activeSheet = .detail(tx, initialEdit: false, initialRefund: true)
+                        },
+                        autoAccountingCoordinator: autoAccountingCoordinator,
+                        onOpenAutoAccountingBatch: {
+                            autoAccountingCoordinator.presentBatchSheetManually()
+                            activeSheet = .autoAccountingBatch
+                        },
+                        onOpenAutoAccountingSettings: {
+                            activeSheet = .autoAccountingSettings
                         }
                     )
                 }
@@ -148,6 +161,7 @@ struct RootTabView: View {
                         themeStore: themeStore,
                         aiConfigStore: aiConfigStore,
                         syncScheduler: syncScheduler,
+                        autoAccountingCoordinator: autoAccountingCoordinator,
                         onOpenAiSettings: { activeSheet = .aiSettings },
                         onOpenCustomCategories: { activeSheet = .customCategories },
                         onOpenPaymentMethods: { activeSheet = .paymentMethods },
@@ -161,6 +175,10 @@ struct RootTabView: View {
                         },
                         onTriggerQuickCapture: { input in
                             triggerQuickCapture(input)
+                        },
+                        onOpenAutoAccountingBatch: {
+                            autoAccountingCoordinator.presentBatchSheetManually()
+                            activeSheet = .autoAccountingBatch
                         }
                     )
                 }
@@ -228,6 +246,13 @@ struct RootTabView: View {
                 activeSheet = .quickCapture(sessionId: newId)
             }
         }
+        .onChange(of: autoAccountingCoordinator.shouldAutoPresentBatchSheet) { _, shouldPresent in
+            guard shouldPresent, !autoAccountingCoordinator.pendingTasks.isEmpty else { return }
+            // 不抢占其他正在进行中的弹窗或编辑界面，待其关闭后由 handleSheetDismissed 平滑承接
+            if activeSheet == nil {
+                activeSheet = .autoAccountingBatch
+            }
+        }
         .task(id: ledgerStore.toastMessage?.id) {
             guard let toast = ledgerStore.toastMessage else { return }
             try? await Task.sleep(for: .seconds(toast.undo != nil ? 4.5 : 2.5))
@@ -282,7 +307,8 @@ struct RootTabView: View {
                 transaction: tx,
                 initialEditing: edit,
                 initialRefundMode: refund,
-                syncScheduler: syncScheduler
+                syncScheduler: syncScheduler,
+                autoAccountingCoordinator: autoAccountingCoordinator
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -365,6 +391,48 @@ struct RootTabView: View {
                     activeSheet = .aiSettings
                 }
             )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
+        case .autoAccountingBatch:
+            AutoAccountingBatchConfirmSheet(
+                coordinator: autoAccountingCoordinator,
+                ledgerStore: ledgerStore,
+                preferences: preferencesStore,
+                aiConfigStore: aiConfigStore,
+                onOpenManualEntry: {
+                    activeSheet = .record(.manual)
+                },
+                onOpenAiSettings: {
+                    activeSheet = .aiSettings
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
+        case .autoAccountingSettings:
+            NavigationStack {
+                AutoAccountingSettingsView(
+                    coordinator: autoAccountingCoordinator,
+                    ledgerStore: ledgerStore,
+                    preferences: preferencesStore,
+                    aiConfigStore: aiConfigStore,
+                    onOpenAiSettings: {
+                        activeSheet = .aiSettings
+                    },
+                    onOpenBatchConfirm: {
+                        autoAccountingCoordinator.presentBatchSheetManually()
+                        activeSheet = .autoAccountingBatch
+                    }
+                )
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") {
+                            activeSheet = nil
+                        }
+                    }
+                }
+            }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
 
@@ -459,7 +527,14 @@ struct RootTabView: View {
             )
             if let nextId = captureCoordinator.activeSession?.id {
                 activeSheet = .quickCapture(sessionId: nextId)
+                return
             }
+        }
+        // 如果其他弹窗期间后台完成了自动记账识别，待弹窗关闭后再平滑展示批量确认面板
+        if autoAccountingCoordinator.shouldAutoPresentBatchSheet,
+           !autoAccountingCoordinator.pendingTasks.isEmpty,
+           activeSheet == nil {
+            activeSheet = .autoAccountingBatch
         }
     }
 

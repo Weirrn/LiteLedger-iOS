@@ -47,6 +47,9 @@ struct LedgerScreen: View {
     let onCopyTransaction: (TransactionSnapshot) -> Void
     let onSelectTransaction: (TransactionSnapshot, Bool) -> Void
     let onRequestRefund: (TransactionSnapshot) -> Void
+    var autoAccountingCoordinator: AutoAccountingCoordinator? = nil
+    var onOpenAutoAccountingBatch: () -> Void = {}
+    var onOpenAutoAccountingSettings: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.bottomBarController) private var bottomBarController
@@ -113,6 +116,21 @@ struct LedgerScreen: View {
                 }
                 .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                 .listRowBackground(SummaryBackground())
+
+                if let autoCoord = autoAccountingCoordinator,
+                   (autoCoord.showProgressBanner && autoCoord.progress.isActive)
+                    || !autoCoord.pendingTasks.isEmpty
+                    || (autoCoord.settings.isEnabled && autoCoord.authorizationStatus.needsAttention) {
+                    Section {
+                        AutoAccountingLedgerBanner(
+                            coordinator: autoCoord,
+                            preferences: preferences,
+                            onOpenBatchConfirm: onOpenAutoAccountingBatch,
+                            onOpenAutoAccountingSettings: onOpenAutoAccountingSettings
+                        )
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                }
 
                 if !ledgerStore.pendingRecurringItems.isEmpty {
                     Section {
@@ -643,6 +661,10 @@ struct LedgerScreen: View {
 
     private func rowBackground(for tx: TransactionSnapshot) -> Color {
         if case .remove(let snapshot) = ledgerStore.toastMessage?.undo, snapshot.uid == tx.uid {
+            return Color.accentColor.opacity(0.12)
+        }
+        if case .removeBatch(let snapshots) = ledgerStore.toastMessage?.undo,
+           snapshots.contains(where: { $0.uid == tx.uid }) {
             return Color.accentColor.opacity(0.12)
         }
         return Color(.secondarySystemGroupedBackground)

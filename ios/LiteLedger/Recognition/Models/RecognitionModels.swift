@@ -147,7 +147,25 @@ struct OcrBoundingBox: Sendable {
 
     var width: Int { max(0, right - left) }
     var height: Int { max(0, bottom - top) }
+    var centerX: Int { (left + right) / 2 }
     var centerY: Int { (top + bottom) / 2 }
+}
+
+/// 交易时间来源（区分截图明确解析与采集时间回退，用于确认页核对提示）
+enum TransactionTimeSource: String, Codable, Hashable, Sendable {
+    case ocrExtracted = "OCR_EXTRACTED"
+    case filenameTimestamp = "FILENAME_TIMESTAMP"
+    case fileCreationDate = "FILE_CREATION_DATE"
+    case fallbackCurrentTime = "FALLBACK_CURRENT_TIME"
+
+    var displayHint: String? {
+        switch self {
+        case .ocrExtracted: return nil
+        case .filenameTimestamp: return "时间取自截图采集时间，请核对"
+        case .fileCreationDate: return "时间取自文件创建时间，请核对"
+        case .fallbackCurrentTime: return "未识别到交易时间，请核对"
+        }
+    }
 }
 
 struct OcrTextLine: Sendable {
@@ -239,6 +257,7 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
     var statusHint: TransactionStatusHint
     var categoryMatchSource: CategoryMatchSource
     var entrySource: CaptureEntrySource
+    var timeSource: TransactionTimeSource
     var specialScenarioNotice: String?
 
     init(
@@ -253,6 +272,7 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         paymentMethod: String = "",
         fundingSource: String = "",
         transactionContent: String = "",
+        tags: [String] = [],
         transactionDate: Date? = nil,
         originalAmountCents: Int64 = 0,
         discountCents: Int64 = 0,
@@ -268,6 +288,7 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         statusHint: TransactionStatusHint = .unknown,
         categoryMatchSource: CategoryMatchSource = .fallback,
         entrySource: CaptureEntrySource = .photoLibrary,
+        timeSource: TransactionTimeSource = .ocrExtracted,
         specialScenarioNotice: String? = nil
     ) {
         self.id = id
@@ -281,6 +302,7 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         self.paymentMethod = paymentMethod
         self.fundingSource = fundingSource
         self.transactionContent = transactionContent
+        self.tags = tags
         self.transactionDate = transactionDate
         self.originalAmountCents = originalAmountCents
         self.discountCents = discountCents
@@ -296,6 +318,7 @@ struct RecognizedTransactionDraft: Identifiable, Sendable {
         self.statusHint = statusHint
         self.categoryMatchSource = categoryMatchSource
         self.entrySource = entrySource
+        self.timeSource = timeSource
         self.specialScenarioNotice = specialScenarioNotice
     }
 }

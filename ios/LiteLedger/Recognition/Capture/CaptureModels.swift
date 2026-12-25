@@ -58,6 +58,7 @@ enum CaptureEntrySource: String, Codable, Sendable {
     case photoLibrary = "PHOTO_LIBRARY"
     case camera = "CAMERA"
     case appIntent = "APP_INTENT"
+    case autoFolder = "AUTO_FOLDER"
     case testSample = "TEST_SAMPLE"
 
     var shortLabel: String {
@@ -67,6 +68,7 @@ enum CaptureEntrySource: String, Codable, Sendable {
         case .photoLibrary: return "相册识图"
         case .camera: return "拍照识图"
         case .appIntent: return "快捷指令"
+        case .autoFolder: return "自动截屏"
         case .testSample: return "模拟测试"
         }
     }

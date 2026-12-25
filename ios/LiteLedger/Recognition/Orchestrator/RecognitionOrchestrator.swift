@@ -152,12 +152,51 @@ final class RecognitionOrchestrator {
         )
     }
 
+    /// 自动记账专用入口：接收后台已完成的 Apple Vision OcrDocument（零阻塞主线程），
+    /// 默认纯本地解析；仅在用户显式启用云端 AI 且本地不完整时，仅发送脱敏 OCR 文本（不上传完整支付截图）
+    func recognizePreparedOcrDocument(
+        _ ocrDoc: OcrDocument,
+        imageHash: String,
+        fallbackCaptureDate: Date?,
+        fallbackTimeSource: TransactionTimeSource,
+        existingTransactions: [TransactionSnapshot],
+        customCategories: [CustomCategoryDef],
+        paymentMethods: [String],
+        merchantRules: [MerchantCategoryRule] = [],
+        allowCloudAi: Bool = true,
+        forceCloudAi: Bool = false,
+        onStageChanged: @escaping @MainActor (RecognitionStage) -> Void = { _ in }
+    ) async throws -> OrchestratedRecognitionOutcome {
+        let outcome = try await recognizeCore(
+            imageHash: imageHash,
+            entrySource: .autoFolder,
+            platformHint: nil,
+            requestId: nil,
+            allowVisionUpload: false,
+            allowCloudAi: allowCloudAi,
+            fallbackCaptureDate: fallbackCaptureDate,
+            fallbackTimeSource: fallbackTimeSource,
+            runLocalOcr: { ocrDoc },
+            encodeImageDataUrl: { nil },
+            existingTransactions: existingTransactions,
+            customCategories: customCategories,
+            paymentMethods: paymentMethods,
+            merchantRules: merchantRules,
+            forceCloudAi: forceCloudAi,
+            onStageChanged: onStageChanged
+        )
+        return outcome
+    }
+
     private func recognizeCore(
         imageHash: String,
         entrySource: CaptureEntrySource,
         platformHint: PaymentPlatform?,
         requestId: String?,
         allowVisionUpload: Bool,
+        allowCloudAi: Bool = true,
+        fallbackCaptureDate: Date? = nil,
+        fallbackTimeSource: TransactionTimeSource = .fallbackCurrentTime,
         runLocalOcr: () async throws -> OcrDocument,
         encodeImageDataUrl: () -> String?,
         existingTransactions: [TransactionSnapshot],
@@ -168,7 +207,7 @@ final class RecognitionOrchestrator {
         onStageChanged: @escaping @MainActor (RecognitionStage) -> Void
     ) async throws -> OrchestratedRecognitionOutcome {
         let config = aiConfigStore.config
-        let effectiveMode: RecognitionMode = forceCloudAi ? .cloudAI : config.recognitionMode
+        let effectiveMode: RecognitionMode = forceCloudAi ? .cloudAI : (allowCloudAi ? config.recognitionMode : .offlineOnly)
         let endpoint = config.currentEndpoint()
 
         // Step 1: 免费本地 Apple Vision 中文 OCR 或直接接收快捷指令文本
@@ -197,7 +236,9 @@ final class RecognitionOrchestrator {
             merchantRules: merchantRules,
             existingTransactions: existingTransactions,
             platformHint: platformHint,
-            entrySource: entrySource
+            entrySource: entrySource,
+            fallbackCaptureDate: fallbackCaptureDate,
+            fallbackTimeSource: fallbackTimeSource
         )
 
         // Step 3: 纯离线模式严禁联网
@@ -256,7 +297,18 @@ final class RecognitionOrchestrator {
             if let usage = aiResult.tokenUsage {
                 aiConfigStore.recordTokenUsage(usage)
             }
-            let withDupes = attachDuplicates(to: aiResult, requestId: requestId, existing: existingTransactions)
+            var adjustedAi = aiResult
+            if let fallbackCaptureDate {
+                adjustedAi.transactions = adjustedAi.transactions.map { draft in
+                    var d = draft
+                    if d.uncertainFields.contains("transactionTime") || d.transactionDate == nil {
+                        d.transactionDate = fallbackCaptureDate
+                        d.timeSource = fallbackTimeSource
+                    }
+                    return d
+                }
+            }
+            let withDupes = attachDuplicates(to: adjustedAi, requestId: requestId, existing: existingTransactions)
             cache(withDupes, forKey: cacheKey)
             return .completed(withDupes)
         } catch {

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ImageIO
 import UIKit
 import Vision
 
@@ -30,11 +31,63 @@ enum VisionOcrEngine {
         return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
     }
 
+    /// 低内存安全解码图片（通过 ImageIO 边解码边降采样并自动处理 EXIF 方向，降低后台批处理内存峰值）
+    static func decodeDownsampledCGImage(from data: Data, maxPixelSize: Int = 2400) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [
+            kCGImageSourceShouldCache: false
+        ] as CFDictionary) else {
+            return nil
+        }
+
+        var targetMaxPixel = maxPixelSize
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let rawW = props[kCGImagePropertyPixelWidth] as? Int,
+           let rawH = props[kCGImagePropertyPixelHeight] as? Int,
+           rawW > 0, rawH > 0 {
+            let shortSide = min(rawW, rawH)
+            let longSide = max(rawW, rawH)
+            // 长截图保留足够宽度供切片 OCR，避免被过度压缩丢失细小中文
+            if Double(longSide) > Double(shortSide) * 2.4 && shortSide > 0 {
+                let desiredScale = min(1.0, 1280.0 / Double(shortSide))
+                targetMaxPixel = min(6400, max(maxPixelSize, Int(Double(longSide) * desiredScale)))
+            } else {
+                targetMaxPixel = min(longSide, maxPixelSize)
+            }
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(640, targetMaxPixel)
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// 直接对原始图片二进制数据执行低内存异步 OCR（无需在主线程构造 UIImage）
+    static func recognize(imageData: Data, maxPixelSize: Int = 2400) async throws -> OcrDocument {
+        let cgImage: CGImage? = await Task.detached(priority: .utility) {
+            if let downsampled = decodeDownsampledCGImage(from: imageData, maxPixelSize: maxPixelSize) {
+                return downsampled
+            }
+            guard let uiImage = UIImage(data: imageData) else { return nil }
+            return normalizeOrientation(uiImage)?.cgImage
+        }.value
+
+        guard let cgImage else {
+            return OcrDocument(fullText: "", lines: [], imageWidth: 0, imageHeight: 0, segmentCount: 1)
+        }
+        return try await recognize(cgImage: cgImage)
+    }
+
     static func recognize(image: UIImage) async throws -> OcrDocument {
         guard let cgImage = normalizeOrientation(image)?.cgImage else {
             return OcrDocument(fullText: "", lines: [], imageWidth: 0, imageHeight: 0, segmentCount: 1)
         }
+        return try await recognize(cgImage: cgImage)
+    }
 
+    private static func recognize(cgImage: CGImage) async throws -> OcrDocument {
         let width = cgImage.width
         let height = cgImage.height
 
@@ -47,6 +100,7 @@ enum VisionOcrEngine {
             var segmentCount = 0
 
             while yOffset < height {
+                try Task.checkCancellation()
                 let currentH = min(sliceHeight, height - yOffset)
                 let cropRect = CGRect(x: 0, y: yOffset, width: width, height: currentH)
                 if let cropped = cgImage.cropping(to: cropRect) {

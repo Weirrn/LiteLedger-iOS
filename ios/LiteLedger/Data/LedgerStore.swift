@@ -52,6 +52,7 @@ struct ToastUndoMessage: Identifiable, Equatable {
     enum Undo: Equatable {
         case restore(TransactionSnapshot)
         case remove(TransactionSnapshot)
+        case removeBatch([TransactionSnapshot])
     }
 
     let undo: Undo?
@@ -79,6 +80,8 @@ final class LedgerStore {
     private(set) var isApplyingRemoteSync: Bool = false
     /// 本地业务数据提交成功后的调度通知钩子（供 SyncScheduler 订阅）
     var onLocalDataMutated: (() -> Void)?
+    /// 当用户通过 Toast 撤销刚入账的账单时的回调（用于自动记账任务恢复待确认态）
+    var onUndoRemovedTransactions: (([String]) -> Void)?
 
     /// 检测当前容器是否注册了云同步元表（兼容仅注册 4 张业务表的历史内存单测）
     var supportsSyncMetadata: Bool {
@@ -214,7 +217,9 @@ final class LedgerStore {
         guard amountCents > 0 else { throw LedgerStoreError.invalidAmount }
         let cleanMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanNote = merchantNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sha256 = ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
+        let sha256 = ReceiptPhotoStore.isAutoAccountingVoucher(receiptLocalPath)
+            ? nil
+            : ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
 
         if type == .expense && advanceCents > 0 && advanceCents <= amountCents {
             let personalCents = amountCents - advanceCents
@@ -362,7 +367,9 @@ final class LedgerStore {
         }
         target.tags = tags
         target.receiptLocalPath = receiptLocalPath
-        target.receiptSha256 = ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
+        target.receiptSha256 = ReceiptPhotoStore.isAutoAccountingVoucher(receiptLocalPath)
+            ? nil
+            : ReceiptPhotoStore.sha256Hex(for: receiptLocalPath)
         trackLocalChange(for: target, isDeleted: false)
         try commitChanges(notifyLocalMutation: true)
     }
@@ -830,15 +837,48 @@ final class LedgerStore {
             }
             do {
                 try deleteTransactionSafely(uid: snapshot.uid, allowUndoToast: false)
+                onUndoRemovedTransactions?([snapshot.uid])
                 showToast("已撤销记账")
             } catch {
                 showToast(error.localizedDescription)
             }
+        case .removeBatch(let snapshots):
+            var removedUids: [String] = []
+            for item in snapshots {
+                var normalized = item
+                normalized.merchantName = item.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard fetchTransaction(uid: item.uid)?.toSnapshot() == normalized,
+                      !loans.contains(where: { $0.linkedExpenseUid == item.uid }) else {
+                    continue
+                }
+                if (try? deleteTransactionSafely(uid: item.uid, allowUndoToast: false)) != nil {
+                    removedUids.append(item.uid)
+                }
+            }
+            if !removedUids.isEmpty {
+                onUndoRemovedTransactions?(removedUids)
+                showToast("已撤销 \(removedUids.count) 笔入账")
+            } else {
+                showToast("账单已变化，无法撤销")
+            }
         }
     }
 
+    /// 仅解绑本机交易凭证路径（用于自动记账截图按保留策略到期清理，不改动账单金额/统计，也不触发云同步）
+    func detachLocalReceiptPathWithoutSync(uid: String) {
+        guard let record = fetchTransaction(uid: uid, includeDeleted: true),
+              let previousPath = record.receiptLocalPath, !previousPath.isEmpty else { return }
+        record.receiptLocalPath = nil
+        if ReceiptPhotoStore.isAutoAccountingVoucher(previousPath) {
+            record.receiptSha256 = nil
+        }
+        try? commitChanges(notifyLocalMutation: false)
+    }
+
     private func restoreDeletedTransaction(_ snapshot: TransactionSnapshot) {
-        let sha256 = ReceiptPhotoStore.sha256Hex(for: snapshot.receiptLocalPath)
+        let sha256 = ReceiptPhotoStore.isAutoAccountingVoucher(snapshot.receiptLocalPath)
+            ? nil
+            : ReceiptPhotoStore.sha256Hex(for: snapshot.receiptLocalPath)
         if let existing = fetchTransaction(uid: snapshot.uid, includeDeleted: true) {
             existing.type = snapshot.type
             existing.cashFlowDirection = snapshot.cashFlowDirection

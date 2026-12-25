@@ -9,6 +9,7 @@ struct LiteLedgerApp: App {
     @State private var aiConfigStore = AiConfigStore()
     @State private var ledgerStore: LedgerStore
     @State private var syncScheduler: SyncScheduler
+    @State private var autoAccountingCoordinator: AutoAccountingCoordinator
 
     init() {
         let schema = LedgerSchema.makeSchema(includeSync: true)
@@ -19,11 +20,19 @@ struct LiteLedgerApp: App {
             SwiftDataMigrationGuard.markSchemaUpgraded(version: 3)
             self.container = modelContainer
             let prefs = PreferencesStore()
+            let aiConfig = AiConfigStore()
             let store = LedgerStore(modelContext: modelContainer.mainContext, preferences: prefs)
             let scheduler = SyncScheduler(ledgerStore: store, preferences: prefs)
+            let autoCoordinator = AutoAccountingCoordinator(
+                ledgerStore: store,
+                preferences: prefs,
+                aiConfigStore: aiConfig
+            )
             _preferencesStore = State(initialValue: prefs)
+            _aiConfigStore = State(initialValue: aiConfig)
             _ledgerStore = State(initialValue: store)
             _syncScheduler = State(initialValue: scheduler)
+            _autoAccountingCoordinator = State(initialValue: autoCoordinator)
         } catch {
             fatalError("无法初始化 SwiftData 容器（已保留迁移前备份）: \(error)")
         }
@@ -36,7 +45,8 @@ struct LiteLedgerApp: App {
                 preferencesStore: preferencesStore,
                 aiConfigStore: aiConfigStore,
                 ledgerStore: ledgerStore,
-                syncScheduler: syncScheduler
+                syncScheduler: syncScheduler,
+                autoAccountingCoordinator: autoAccountingCoordinator
             )
             .modelContainer(container)
         }
@@ -51,6 +61,7 @@ private struct RootThemeContainer: View {
     let aiConfigStore: AiConfigStore
     let ledgerStore: LedgerStore
     let syncScheduler: SyncScheduler
+    let autoAccountingCoordinator: AutoAccountingCoordinator
 
     private var effectiveScheme: ColorScheme {
         themeStore.appearanceMode.preferredColorScheme ?? systemScheme
@@ -62,7 +73,8 @@ private struct RootThemeContainer: View {
             preferencesStore: preferencesStore,
             themeStore: themeStore,
             aiConfigStore: aiConfigStore,
-            syncScheduler: syncScheduler
+            syncScheduler: syncScheduler,
+            autoAccountingCoordinator: autoAccountingCoordinator
         )
         .environment(\.ledgerAccent, themeStore.accentColor(for: effectiveScheme))
         .tint(themeStore.accentColor(for: effectiveScheme))
@@ -74,6 +86,7 @@ private struct RootThemeContainer: View {
             _ = ledgerStore.processDueRecurringRulesIfNeeded()
             syncScheduler.startMonitoring()
             syncScheduler.triggerLaunchSync()
+            autoAccountingCoordinator.handleAppLaunch()
             await RecurringReminderScheduler.shared.refreshScheduledReminders(
                 rules: ledgerStore.recurringRules,
                 reminderHour: preferencesStore.recurringReminderHour,
@@ -93,6 +106,7 @@ private struct RootThemeContainer: View {
                 }
             }
             syncScheduler.handleScenePhaseChange(newPhase)
+            autoAccountingCoordinator.handleScenePhaseChange(newPhase)
         }
     }
 }

@@ -4,6 +4,9 @@ import UIKit
 
 /// 票据附件照片本地存储（保存为压缩 JPEG 至 Documents/Receipts，返回相对文件名）
 enum ReceiptPhotoStore {
+    /// 自动记账凭证前缀（与普通手动/拍照票据区分，默认仅保存本机，不纳入 WebDAV 自动上传）
+    static let autoVoucherPrefix = "auto_voucher_"
+
     private static var receiptsDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -30,6 +33,38 @@ enum ReceiptPhotoStore {
     static func saveImageData(_ data: Data) -> String? {
         guard let image = UIImage(data: data) else { return nil }
         return saveImage(image)
+    }
+
+    /// 保存自动记账关联的交易凭证（独立 `auto_voucher_` 前缀，确保默认仅存本机）
+    static func saveAutoVoucherImageData(_ data: Data) -> String? {
+        guard let image = UIImage(data: data) else { return nil }
+        let resized = resizeIfNeeded(image, maxDimension: 1800)
+        guard let jpegData = resized.jpegData(compressionQuality: 0.84) else { return nil }
+        let fileName = "\(autoVoucherPrefix)\(UUID().uuidString).jpg"
+        let fileUrl = receiptsDirectory.appendingPathComponent(fileName)
+        do {
+            try jpegData.write(to: fileUrl, options: .atomic)
+            return fileName
+        } catch {
+            return nil
+        }
+    }
+
+    static func isAutoAccountingVoucher(_ storedPath: String?) -> Bool {
+        guard let raw = storedPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let name = URL(fileURLWithPath: raw).lastPathComponent
+        return name.hasPrefix(autoVoucherPrefix)
+    }
+
+    static func fileSize(for storedPath: String?) -> Int64 {
+        guard let url = resolveUrl(for: storedPath),
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let size = values.fileSize else {
+            return 0
+        }
+        return Int64(max(0, size))
     }
 
     static func loadImage(for storedPath: String?) -> UIImage? {

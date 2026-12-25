@@ -15,6 +15,7 @@ struct TransactionDetailSheet: View {
     let initialEditing: Bool
     let initialRefundMode: Bool
     var syncScheduler: SyncScheduler? = nil
+    var autoAccountingCoordinator: AutoAccountingCoordinator? = nil
 
     @State private var didPrepare = false
     @State private var saveError: String?
@@ -43,8 +44,26 @@ struct TransactionDetailSheet: View {
     @State private var showTagManager: Bool = false
     @State private var showFullReceiptPreview: Bool = false
     @State private var confirmDelete: Bool = false
+    @State private var confirmRemoveVoucher: Bool = false
     @State private var isDownloadingCloudReceipt: Bool = false
     @State private var cloudReceiptError: String? = nil
+
+    private var linkedAutoVoucher: AutoVoucherRecord? {
+        autoAccountingCoordinator?.voucherRecord(for: transaction.uid)
+    }
+
+    private func voucherRetentionDescription(_ record: AutoVoucherRecord) -> String {
+        if record.isPinnedPermanent {
+            return "已设为永久保留 · 仅存本机"
+        }
+        guard let policy = autoAccountingCoordinator?.settings.retentionPolicy else {
+            return "交易凭证 · 仅存本机"
+        }
+        if let expiry = policy.expirationDate(from: record.confirmedAt) {
+            return "将于 \(Formatters.formatDateKey(date: expiry)) 到期清理 · 仅存本机"
+        }
+        return "\(policy.label) · 仅存本机"
+    }
 
     // 退款面板
     @State private var showRefundPanel: Bool = false
@@ -201,8 +220,19 @@ struct TransactionDetailSheet: View {
             }
             .sheet(isPresented: $showFullReceiptPreview) {
                 if let img = receiptImage {
-                    FullScreenReceiptViewer(image: img)
+                    FullScreenReceiptViewer(
+                        image: img,
+                        title: linkedAutoVoucher != nil ? "交易凭证" : "票据附件"
+                    )
                 }
+            }
+            .confirmationDialog("移除此交易凭证？", isPresented: $confirmRemoveVoucher, titleVisibility: .visible) {
+                Button("移除凭证（保留账单）", role: .destructive) {
+                    removeLinkedVoucher()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("仅删除本机关联的截图文件，正式账单与统计数据不受影响。")
             }
             .confirmationDialog("放弃未保存的修改？", isPresented: $confirmDiscardEdit, titleVisibility: .visible) {
                 Button("放弃修改", role: .destructive) {
@@ -633,9 +663,10 @@ struct TransactionDetailSheet: View {
             }
         }
 
-        // 4. 票据附件（支持本地查看与云端按需下载）
+        // 4. 交易凭证 / 票据附件（支持本地查看、双指缩放、单张永久保留、主动移除、保留清理状态与云端按需下载）
         if let img = receiptImage {
-            Section("票据附件") {
+            let voucher = linkedAutoVoucher
+            Section(voucher != nil ? "交易凭证" : "票据附件") {
                 Button {
                     showFullReceiptPreview = true
                 } label: {
@@ -659,10 +690,10 @@ struct TransactionDetailSheet: View {
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("票据照片")
+                            Text(voucher != nil ? "支付截图凭证" : "票据照片")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
-                            Text("轻点全屏查看原图")
+                            Text(voucher.map(voucherRetentionDescription) ?? "轻点全屏查看原图（支持双指缩放）")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -674,6 +705,39 @@ struct TransactionDetailSheet: View {
                     .padding(.vertical, 2)
                 }
                 .buttonStyle(.plain)
+
+                if let voucher, let autoCoord = autoAccountingCoordinator {
+                    Toggle("永久保留此凭证", isOn: Binding(
+                        get: { voucher.isPinnedPermanent },
+                        set: { pinned in
+                            autoCoord.setVoucherPinnedPermanent(transactionUid: transaction.uid, pinned: pinned)
+                        }
+                    ))
+                    .font(.subheadline)
+
+                    Button(role: .destructive) {
+                        confirmRemoveVoucher = true
+                    } label: {
+                        Label("移除交易凭证", systemImage: "photo.badge.minus")
+                            .font(.subheadline)
+                    }
+                }
+            }
+        } else if let voucher = linkedAutoVoucher, voucher.status != .active {
+            Section("交易凭证") {
+                HStack(spacing: 10) {
+                    Image(systemName: voucher.status == .cleanedByPolicy ? "checkmark.seal" : "photo.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(voucher.status.label)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text(voucherCleanedSubtitle(voucher))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 2)
             }
         } else if let sha = transaction.receiptSha256, !sha.isEmpty,
                   let scheduler = syncScheduler, scheduler.stateSnapshot.isSyncEnabled {
@@ -1006,6 +1070,33 @@ struct TransactionDetailSheet: View {
         } catch {
             saveError = error.localizedDescription
         }
+    }
+
+    private func voucherCleanedSubtitle(_ record: AutoVoucherRecord) -> String {
+        switch record.status {
+        case .cleanedByPolicy:
+            if let cleaned = record.cleanedAt {
+                return "已于 \(Formatters.formatDateKey(date: cleaned)) 按保留策略清理，账单及统计数据不受影响。"
+            }
+            return "已按保留策略清理，账单及统计数据不受影响。"
+        case .removedByUser:
+            return "该交易凭证已手动移除，账单数据不受影响。"
+        case .missingOnDisk:
+            return "本机凭证图片文件已失效或被移除，账单数据不受影响。"
+        case .active:
+            return ""
+        }
+    }
+
+    private func removeLinkedVoucher() {
+        if let autoCoord = autoAccountingCoordinator {
+            autoCoord.removeVoucherManually(transactionUid: transaction.uid)
+        } else if let path = transaction.receiptLocalPath {
+            ReceiptPhotoStore.deleteImage(for: path)
+            ledgerStore.detachLocalReceiptPathWithoutSync(uid: transaction.uid)
+        }
+        receiptImage = nil
+        ledgerStore.showToast("已移除交易凭证")
     }
 
     private func downloadCloudReceipt(sha256: String, scheduler: SyncScheduler) {

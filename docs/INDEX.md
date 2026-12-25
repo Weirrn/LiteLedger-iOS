@@ -20,6 +20,7 @@
 
 ## 活动变更（`docs/changes/`）
 
+- [快捷指令截屏与文件夹自动记账](changes/auto-accounting.md)：当前状态为「源码、UI 闭环与 14 项单元测试已完成并通过 Windows 静态检查，待编译单测与真机/LiveContainer 验收」，基于文件目录安全书签、后台低并发 Apple Vision OCR + 布局感知解析、两层去重、统一批量确认面板与本机凭证保留清理机制，与既有即时快捷记账共存。
 - [全局导航与快捷记账](changes/adaptive-navigation.md)：主页工具栏、双区域胶囊和导航收缩偏好。
 
 - [账单字段重整](changes/bill-fields.md)：支付渠道、资金来源、商家别名、交易内容与备注分开管理，33 项单测通过，IPA 已传入 LiveContainer，待真机验收。
