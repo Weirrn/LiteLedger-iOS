@@ -20,6 +20,11 @@ on:
           - macos-15-intel
           - macos-15
           - macos-26
+      skip_tests:
+        description: "Skip iOS Simulator unit tests and package IPA directly"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build-and-test:
@@ -42,7 +47,9 @@ jobs:
           SDK=$(xcrun --sdk iphoneos --show-sdk-version)
           echo "iOS SDK $SDK"
           test "${SDK%%.*}" -ge 26
-          xcrun simctl list devices available iPhone
+          if [ "${{ inputs.skip_tests }}" != "true" ]; then
+            xcrun simctl list devices available iPhone
+          fi
 
       - name: Install XcodeGen
         env:
@@ -62,6 +69,7 @@ jobs:
         run: xcodegen generate
 
       - name: Run Unit Tests on iOS Simulator
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
         working-directory: ios
         run: |
           SIM_ID=$(xcrun simctl list devices available iPhone -j | python3 -c '
