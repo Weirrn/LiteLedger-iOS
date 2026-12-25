@@ -43,6 +43,7 @@ struct LedgerScreen: View {
     let onOpenLoanRecord: () -> Void
     let onOpenRecurring: () -> Void
     let onOpenBudgetTab: () -> Void
+    var onOpenTrash: () -> Void = {}
     let onCopyTransaction: (TransactionSnapshot) -> Void
     let onSelectTransaction: (TransactionSnapshot, Bool) -> Void
     let onRequestRefund: (TransactionSnapshot) -> Void
@@ -112,6 +113,13 @@ struct LedgerScreen: View {
                 }
                 .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
                 .listRowBackground(SummaryBackground())
+
+                if !ledgerStore.pendingRecurringItems.isEmpty {
+                    Section {
+                        pendingRecurringBanner(ledgerStore.pendingRecurringItems)
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                }
             } else {
                 Section {
                     filterSummaryBanner(transactions: filteredList)
@@ -284,7 +292,10 @@ struct LedgerScreen: View {
                         onRecordLoan: onOpenLoanRecord,
                         onOpenRecurring: onOpenRecurring,
                         hidden: preferences.privacyBlurEnabled,
-                        togglePrivacy: togglePrivacy
+                        togglePrivacy: togglePrivacy,
+                        pendingRecurringCount: ledgerStore.pendingRecurringItems.count,
+                        trashCount: ledgerStore.trashedTransactions.count,
+                        onOpenTrash: onOpenTrash
                     )
                 }
             }
@@ -405,6 +416,56 @@ struct LedgerScreen: View {
             list.append("¥\(minStr)–\(maxStr)")
         }
         return list
+    }
+
+    // MARK: - 到期待确认周期账单轻提示横幅
+
+    private func pendingRecurringBanner(_ items: [PendingRecurringSnapshot]) -> some View {
+        let totalCents = items.reduce(Int64(0)) { $0 + $1.amountCents }
+        let hidden = preferences.privacyBlurEnabled
+        let headline: String = {
+            if items.count == 1, let only = items.first {
+                return "周期账单「\(only.title)」待确认"
+            }
+            return "\(items.count) 笔周期账单待确认"
+        }()
+
+        return Button(action: onOpenRecurring) {
+            HStack(spacing: 11) {
+                ZStack {
+                    Circle()
+                        .fill(financeColors.budgetWarning.opacity(0.14))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(financeColors.budgetWarning)
+                }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("预计支出 \(Formatters.formatCompactYuan(cents: totalCents, privacyBlur: hidden)) · 核对金额后再计入明细")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                Text("去确认")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(accent.opacity(0.11), in: Capsule())
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 优雅月度总览卡

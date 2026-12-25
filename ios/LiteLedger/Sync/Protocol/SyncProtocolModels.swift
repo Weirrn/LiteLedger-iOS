@@ -306,6 +306,48 @@ struct SyncRecurringRulePayload: Codable, Equatable, Sendable {
     let dayOfMonth: Int
     let isActive: Bool
     let lastPostedMonth: String?
+    let cycle: String?
+    let anchorMonth: Int?
+    let anchorWeekday: Int?
+    let fundingSource: String?
+    let note: String?
+    let autoPostMode: String?
+    let reminderDaysBefore: Int?
+    let lastHandledPeriodKey: String?
+
+    init(
+        title: String,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String,
+        dayOfMonth: Int,
+        isActive: Bool,
+        lastPostedMonth: String?,
+        cycle: String? = nil,
+        anchorMonth: Int? = nil,
+        anchorWeekday: Int? = nil,
+        fundingSource: String? = nil,
+        note: String? = nil,
+        autoPostMode: String? = nil,
+        reminderDaysBefore: Int? = nil,
+        lastHandledPeriodKey: String? = nil
+    ) {
+        self.title = title
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.dayOfMonth = dayOfMonth
+        self.isActive = isActive
+        self.lastPostedMonth = lastPostedMonth
+        self.cycle = cycle
+        self.anchorMonth = anchorMonth
+        self.anchorWeekday = anchorWeekday
+        self.fundingSource = fundingSource
+        self.note = note
+        self.autoPostMode = autoPostMode
+        self.reminderDaysBefore = reminderDaysBefore
+        self.lastHandledPeriodKey = lastHandledPeriodKey
+    }
 }
 
 struct SyncCustomCategoryPayload: Codable, Equatable, Sendable {

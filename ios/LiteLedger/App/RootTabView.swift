@@ -39,6 +39,7 @@ enum ActiveSheet: Identifiable {
     case detail(TransactionSnapshot, initialEdit: Bool, initialRefund: Bool)
     case templates
     case recurring
+    case trash
     case customCategories
     case paymentMethods
     case tagManagement
@@ -54,6 +55,7 @@ enum ActiveSheet: Identifiable {
         case .detail(let tx, let edit, let refund): return "detail_\(tx.uid)_\(edit)_\(refund)"
         case .templates: return "templates"
         case .recurring: return "recurring"
+        case .trash: return "trash"
         case .customCategories: return "custom_categories"
         case .paymentMethods: return "payment_methods"
         case .tagManagement: return "tag_management"
@@ -101,6 +103,7 @@ struct RootTabView: View {
                             budgetSubTab = .budget
                             selectedTab = .budget
                         },
+                        onOpenTrash: { activeSheet = .trash },
                         onCopyTransaction: { activeSheet = .record(.manual, copy: $0) },
                         onSelectTransaction: { tx, edit in
                             activeSheet = .detail(tx, initialEdit: edit, initialRefund: false)
@@ -290,9 +293,26 @@ struct RootTabView: View {
                 .presentationDragIndicator(.visible)
 
         case .recurring:
-            RecurringBillsSheet(ledgerStore: ledgerStore, preferences: preferencesStore)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            NavigationStack {
+                RecurringSubscriptionsView(
+                    ledgerStore: ledgerStore,
+                    preferences: preferencesStore,
+                    isPresentedInSheet: true
+                )
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+
+        case .trash:
+            NavigationStack {
+                BillTrashView(
+                    ledgerStore: ledgerStore,
+                    preferences: preferencesStore,
+                    isPresentedInSheet: true
+                )
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
 
         case .customCategories:
             CustomCategoryManagementSheet(preferences: preferencesStore)
@@ -401,6 +421,7 @@ struct RootTabView: View {
         case "budget": applyRoute(.budget)
         case "loans": applyRoute(.loans)
         case "templates": applyRoute(.templates)
+        case "recurring": applyRoute(.recurring)
         default: break
         }
     }
@@ -458,6 +479,8 @@ struct RootTabView: View {
             selectedTab = .budget
         case .templates:
             activeSheet = .templates
+        case .recurring:
+            activeSheet = .recurring
         }
     }
 }

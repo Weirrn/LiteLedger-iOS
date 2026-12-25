@@ -31,6 +31,7 @@ final class TransactionRecord {
     var syncUpdatedByDeviceId: String = ""
     var isSoftDeleted: Bool = false
     var deletedAtMs: Int64? = nil
+    var isPurgedFromTrash: Bool = false
 
     init(
         uid: String = UUID().uuidString,
@@ -262,9 +263,17 @@ final class RecurringRuleRecord {
     var amountCents: Int64
     var categoryId: String
     var paymentMethod: String
+    var fundingSource: String? = nil
+    var note: String = ""
+    var cycleRaw: String = "MONTHLY"
     var dayOfMonth: Int
+    var anchorMonth: Int = 1
+    var anchorWeekday: Int = 2
+    var autoPostModeRaw: String = "CONFIRM"
+    var reminderDaysBefore: Int = 1
     var isActive: Bool
     var lastPostedMonth: String?
+    var lastHandledPeriodKey: String? = nil
 
     // 云同步元字段
     var syncCreatedAtMs: Int64 = 0
@@ -281,30 +290,149 @@ final class RecurringRuleRecord {
         amountCents: Int64,
         categoryId: String,
         paymentMethod: String = "",
+        fundingSource: String? = nil,
+        note: String = "",
+        cycle: RecurringCycle = .monthly,
         dayOfMonth: Int = 1,
+        anchorMonth: Int = 1,
+        anchorWeekday: Int = 2,
+        autoPostMode: RecurringAutoPostMode = .confirm,
+        reminderDaysBefore: Int = 1,
         isActive: Bool = true,
-        lastPostedMonth: String? = nil
+        lastPostedMonth: String? = nil,
+        lastHandledPeriodKey: String? = nil
     ) {
         self.uid = uid
         self.title = title
         self.amountCents = amountCents
         self.categoryId = categoryId
         self.paymentMethod = paymentMethod
-        self.dayOfMonth = min(max(dayOfMonth, 1), 28)
+        self.fundingSource = fundingSource
+        self.note = note
+        self.cycleRaw = cycle.rawValue
+        self.dayOfMonth = min(max(dayOfMonth, 1), 31)
+        self.anchorMonth = min(max(anchorMonth, 1), 12)
+        self.anchorWeekday = min(max(anchorWeekday, 1), 7)
+        self.autoPostModeRaw = autoPostMode.rawValue
+        self.reminderDaysBefore = reminderDaysBefore
         self.isActive = isActive
         self.lastPostedMonth = lastPostedMonth
+        self.lastHandledPeriodKey = lastHandledPeriodKey ?? lastPostedMonth
+    }
+
+    var cycle: RecurringCycle {
+        get { RecurringCycle(rawValue: cycleRaw) ?? .monthly }
+        set { cycleRaw = newValue.rawValue }
+    }
+
+    var autoPostMode: RecurringAutoPostMode {
+        get { RecurringAutoPostMode(rawValue: autoPostModeRaw) ?? .confirm }
+        set { autoPostModeRaw = newValue.rawValue }
     }
 
     func toSnapshot() -> RecurringRuleSnapshot {
-        RecurringRuleSnapshot(
+        let payment = PaymentMethodDefaults.split(paymentMethod, source: fundingSource)
+        return RecurringRuleSnapshot(
             uid: uid,
             title: title,
             amountCents: amountCents,
             categoryId: categoryId,
-            paymentMethod: paymentMethod,
+            paymentMethod: payment.method,
+            fundingSource: payment.source,
+            note: note,
+            cycle: cycle,
             dayOfMonth: dayOfMonth,
+            anchorMonth: anchorMonth,
+            anchorWeekday: anchorWeekday,
+            autoPostMode: autoPostMode,
+            reminderDaysBefore: reminderDaysBefore,
             isActive: isActive,
-            lastPostedMonth: lastPostedMonth
+            lastPostedMonth: lastPostedMonth,
+            lastHandledPeriodKey: lastHandledPeriodKey ?? lastPostedMonth
+        )
+    }
+}
+
+/// 到期自动生成的周期账单待确认记录（独立于正式流水表，未确认前不计入预算与统计）
+@Model
+final class PendingRecurringRecord {
+    @Attribute(.unique) var uid: String
+    var ruleUid: String
+    var periodKey: String
+    var scheduledDate: Date
+    var title: String
+    var amountCents: Int64
+    var categoryId: String
+    var paymentMethod: String
+    var fundingSource: String? = nil
+    var note: String = ""
+    var cycleRaw: String = "MONTHLY"
+    var statusRaw: String = "PENDING"
+    var postedTransactionUid: String? = nil
+    var createdAt: Date = Date()
+
+    init(
+        ruleUid: String,
+        periodKey: String,
+        scheduledDate: Date,
+        title: String,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String = "",
+        fundingSource: String? = nil,
+        note: String = "",
+        cycle: RecurringCycle = .monthly,
+        status: PendingRecurringStatus = .pending,
+        postedTransactionUid: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.uid = Self.makeUid(ruleUid: ruleUid, periodKey: periodKey)
+        self.ruleUid = ruleUid
+        self.periodKey = periodKey
+        self.scheduledDate = scheduledDate
+        self.title = title
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.fundingSource = fundingSource
+        self.note = note
+        self.cycleRaw = cycle.rawValue
+        self.statusRaw = status.rawValue
+        self.postedTransactionUid = postedTransactionUid
+        self.createdAt = createdAt
+    }
+
+    static func makeUid(ruleUid: String, periodKey: String) -> String {
+        "\(ruleUid)::\(periodKey)"
+    }
+
+    var cycle: RecurringCycle {
+        get { RecurringCycle(rawValue: cycleRaw) ?? .monthly }
+        set { cycleRaw = newValue.rawValue }
+    }
+
+    var status: PendingRecurringStatus {
+        get { PendingRecurringStatus(rawValue: statusRaw) ?? .pending }
+        set { statusRaw = newValue.rawValue }
+    }
+
+    func toSnapshot() -> PendingRecurringSnapshot {
+        let payment = PaymentMethodDefaults.split(paymentMethod, source: fundingSource)
+        return PendingRecurringSnapshot(
+            uid: uid,
+            ruleUid: ruleUid,
+            periodKey: periodKey,
+            scheduledDate: scheduledDate,
+            title: title,
+            amountCents: amountCents,
+            categoryId: categoryId,
+            paymentMethod: payment.method,
+            fundingSource: payment.source,
+            note: note,
+            cycle: cycle,
+            status: status,
+            postedTransactionUid: postedTransactionUid,
+            createdAt: createdAt
         )
     }
 }

@@ -468,126 +468,19 @@ struct QuickTemplatesSheet: View {
     }
 }
 
-// MARK: - 周期固定账单管理 Sheet
+// MARK: - 周期固定账单管理 Sheet（兼容入口，转发至全新周期与订阅视图）
 
 struct RecurringBillsSheet: View {
-    private enum Field: Hashable { case title, amount }
-    @FocusState private var field: Field?
-
-    @Environment(\.dismiss) private var dismiss
     let ledgerStore: LedgerStore
     let preferences: PreferencesStore
 
-    @State private var title = ""
-    @State private var amountText = ""
-    @State private var categoryId = "housing"
-    @State private var paymentMethod = ""
-    @State private var dayOfMonth = 5
-
     var body: some View {
         NavigationStack {
-            List {
-                Section("周期规则列表") {
-                    if ledgerStore.recurringRules.isEmpty {
-                        Text("暂无周期固定账单（如房租、宽带、会员等）")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        let currentMonth = Formatters.formatMonthKey(date: Date())
-                        ForEach(ledgerStore.recurringRules) { rule in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(rule.title)
-                                        .font(.headline)
-                                    Spacer()
-                                    Text(Formatters.formatCompactYuan(cents: rule.amountCents, privacyBlur: preferences.privacyBlurEnabled))
-                                        .font(.system(.body, design: .rounded).weight(.semibold))
-                                        .monospacedDigit()
-                                }
-                                HStack {
-                                    Text("每月 \(rule.dayOfMonth) 日 · \(CategoryCatalog.byId(rule.categoryId, custom: preferences.customCategories).name)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    if rule.lastPostedMonth == currentMonth {
-                                        Text("本月已入账")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(.green)
-                                    } else {
-                                        Button("立即入账") {
-                                            do {
-                                                try ledgerStore.postRecurringRule(uid: rule.uid)
-                                                ledgerStore.showToast("已入账：\(rule.title)")
-                                            } catch {
-                                                ledgerStore.showToast(error.localizedDescription)
-                                            }
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .buttonStyle(.bordered)
-                                    }
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    ledgerStore.deleteRecurringRule(uid: rule.uid)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section("新增周期账单") {
-                    TextField("名称（如：月租房租）", text: $title)
-                        .focused($field, equals: .title)
-                    TextField("金额（元）", text: $amountText)
-                        .focused($field, equals: .amount)
-                        .keyboardType(.decimalPad)
-                    if !amountText.isEmpty && LedgerAmountInput.cents(amountText) == nil {
-                        InputWarning("请输入大于零的金额，最多两位小数")
-                    }
-                    Picker("分类", selection: $categoryId) {
-                        ForEach(CategoryCatalog.expenseCategories(custom: preferences.customCategories)) { cat in
-                            Text(cat.name).tag(cat.id)
-                        }
-                    }
-                    Picker("支付方式", selection: $paymentMethod) {
-                        Text("不填").tag("")
-                        ForEach(preferences.paymentMethods, id: \.self) { m in
-                            Text(m).tag(m)
-                        }
-                    }
-                    Stepper("每月 \(dayOfMonth) 日入账", value: $dayOfMonth, in: 1...28)
-
-                    Button("保存周期规则") {
-                        guard let cents = LedgerAmountInput.cents(amountText) else { return }
-                        do {
-                            field = nil
-                            try ledgerStore.upsertRecurringRule(
-                                title: title,
-                                amountCents: cents,
-                                categoryId: categoryId,
-                                paymentMethod: paymentMethod,
-                                dayOfMonth: dayOfMonth
-                            )
-                            title = ""
-                            amountText = ""
-                            ledgerStore.showToast("已新增周期账单")
-                        } catch {
-                            ledgerStore.showToast(error.localizedDescription)
-                        }
-                    }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || LedgerAmountInput.cents(amountText) == nil)
-                }
-            }
-            .ledgerKeyboard($field, order: [.title, .amount])
-            .navigationTitle("周期账单")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
+            RecurringSubscriptionsView(
+                ledgerStore: ledgerStore,
+                preferences: preferences,
+                isPresentedInSheet: true
+            )
         }
     }
 }

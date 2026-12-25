@@ -541,15 +541,147 @@ struct LoanSnapshot: Identifiable, Hashable, Sendable {
     var id: String { uid }
 }
 
+enum RecurringCycle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case weekly = "WEEKLY"
+    case monthly = "MONTHLY"
+    case quarterly = "QUARTERLY"
+    case yearly = "YEARLY"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .weekly: return "每周"
+        case .monthly: return "每月"
+        case .quarterly: return "每季"
+        case .yearly: return "每年"
+        }
+    }
+
+    var shortUnit: String {
+        switch self {
+        case .weekly: return "周"
+        case .monthly: return "月"
+        case .quarterly: return "季"
+        case .yearly: return "年"
+        }
+    }
+}
+
+enum RecurringAutoPostMode: String, CaseIterable, Codable, Identifiable, Sendable {
+    case confirm = "CONFIRM"
+    case autoPost = "AUTO_POST"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .confirm: return "生成待确认"
+        case .autoPost: return "到期自动入账"
+        }
+    }
+
+    var detailHint: String {
+        switch self {
+        case .confirm: return "到期后先生成待确认记录，核对金额后再入账"
+        case .autoPost: return "到期自动按设定金额写入明细与预算"
+        }
+    }
+}
+
+enum PendingRecurringStatus: String, Codable, Sendable {
+    case pending = "PENDING"
+    case confirmed = "CONFIRMED"
+    case skipped = "SKIPPED"
+}
+
 struct RecurringRuleSnapshot: Identifiable, Hashable, Sendable {
     let uid: String
     let title: String
     let amountCents: Int64
     let categoryId: String
     let paymentMethod: String
+    let fundingSource: String
+    let note: String
+    let cycle: RecurringCycle
     let dayOfMonth: Int
+    let anchorMonth: Int
+    let anchorWeekday: Int
+    let autoPostMode: RecurringAutoPostMode
+    let reminderDaysBefore: Int
     let isActive: Bool
     let lastPostedMonth: String?
+    let lastHandledPeriodKey: String?
 
     var id: String { uid }
+
+    var effectiveLastHandledKey: String? {
+        if let key = lastHandledPeriodKey, !key.isEmpty { return key }
+        if let legacy = lastPostedMonth, !legacy.isEmpty { return legacy }
+        return nil
+    }
+
+    init(
+        uid: String,
+        title: String,
+        amountCents: Int64,
+        categoryId: String,
+        paymentMethod: String,
+        fundingSource: String = "",
+        note: String = "",
+        cycle: RecurringCycle = .monthly,
+        dayOfMonth: Int,
+        anchorMonth: Int = 1,
+        anchorWeekday: Int = 2,
+        autoPostMode: RecurringAutoPostMode = .confirm,
+        reminderDaysBefore: Int = 1,
+        isActive: Bool,
+        lastPostedMonth: String?,
+        lastHandledPeriodKey: String? = nil
+    ) {
+        self.uid = uid
+        self.title = title
+        self.amountCents = amountCents
+        self.categoryId = categoryId
+        self.paymentMethod = paymentMethod
+        self.fundingSource = fundingSource
+        self.note = note
+        self.cycle = cycle
+        self.dayOfMonth = dayOfMonth
+        self.anchorMonth = anchorMonth
+        self.anchorWeekday = anchorWeekday
+        self.autoPostMode = autoPostMode
+        self.reminderDaysBefore = reminderDaysBefore
+        self.isActive = isActive
+        self.lastPostedMonth = lastPostedMonth
+        self.lastHandledPeriodKey = lastHandledPeriodKey
+    }
+}
+
+struct PendingRecurringSnapshot: Identifiable, Hashable, Sendable {
+    let uid: String
+    let ruleUid: String
+    let periodKey: String
+    let scheduledDate: Date
+    let title: String
+    let amountCents: Int64
+    let categoryId: String
+    let paymentMethod: String
+    let fundingSource: String
+    let note: String
+    let cycle: RecurringCycle
+    let status: PendingRecurringStatus
+    let postedTransactionUid: String?
+    let createdAt: Date
+
+    var id: String { uid }
+}
+
+struct TrashedTransactionItem: Identifiable, Hashable, Sendable {
+    let transaction: TransactionSnapshot
+    let deletedAt: Date
+    let daysRemaining: Int
+
+    var id: String { transaction.uid }
+    var isExpiringSoon: Bool { daysRemaining <= 3 }
 }

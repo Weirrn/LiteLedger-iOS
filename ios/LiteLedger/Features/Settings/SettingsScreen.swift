@@ -103,24 +103,29 @@ struct SettingsScreen: View {
                 .buttonStyle(.plain)
             }
 
-            // 3. 自动化
+            // 3. 自动化与周期订阅
             Section("自动化") {
-                Button(action: onOpenRecurring) {
+                let recurringCost = RecurringScheduleEngine.computeCostSummary(
+                    rules: ledgerStore.recurringRules,
+                    pendingItems: ledgerStore.pendingRecurringItems
+                )
+                let pendingCount = ledgerStore.pendingRecurringItems.count
+                NavigationLink {
+                    RecurringSubscriptionsView(
+                        ledgerStore: ledgerStore,
+                        preferences: preferences
+                    )
+                } label: {
                     SettingsActionRow(
                         icon: "calendar.badge.clock",
                         iconColor: .cyan,
-                        title: "周期固定账单",
-                        trailingText: "\(ledgerStore.recurringRules.count) 条"
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Toggle(isOn: $prefs.recurringAutoPost) {
-                    SettingsToggleLabel(
-                        icon: "arrow.triangle.2.circlepath",
-                        iconColor: .green,
-                        title: "周期账单自动入账",
-                        subtitle: "到期自动写入明细"
+                        title: "周期与订阅",
+                        subtitle: recurringCost.activeCount > 0
+                            ? "每月固定 \(Formatters.formatCompactYuan(cents: recurringCost.monthlyFixedCents, privacyBlur: preferences.privacyBlurEnabled)) · \(recurringCost.activeCount) 项生效"
+                            : "管理固定支出、扣费提醒与待确认",
+                        trailingText: pendingCount == 0 ? "\(ledgerStore.recurringRules.count) 条" : nil,
+                        trailingBadge: pendingCount > 0 ? "\(pendingCount) 项待确认" : nil,
+                        showChevron: false
                     )
                 }
             }
@@ -177,6 +182,22 @@ struct SettingsScreen: View {
                     )
                 }
                 .buttonStyle(.plain)
+
+                NavigationLink {
+                    BillTrashView(
+                        ledgerStore: ledgerStore,
+                        preferences: preferences
+                    )
+                } label: {
+                    SettingsActionRow(
+                        icon: "trash.fill",
+                        iconColor: .orange,
+                        title: "最近删除",
+                        subtitle: "暂存 \(LedgerStore.trashRetentionDays) 天，支持随时恢复",
+                        trailingText: ledgerStore.trashedTransactions.isEmpty ? "空" : "\(ledgerStore.trashedTransactions.count) 笔",
+                        showChevron: false
+                    )
+                }
             }
 
             // 5. 外观与交互（主题色与深浅模式收进二级页，释放首屏空间）

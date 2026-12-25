@@ -144,9 +144,17 @@ enum BackupManager {
         let amountCents: Int64?
         let categoryId: String?
         let paymentMethod: String?
+        let fundingSource: String?
+        let note: String?
+        let cycle: String?
         let dayOfMonth: Int?
+        let anchorMonth: Int?
+        let anchorWeekday: Int?
+        let autoPostMode: String?
+        let reminderDaysBefore: Int?
         let isActive: Bool?
         let lastPostedMonth: String?
+        let lastHandledPeriodKey: String?
     }
 
     static func buildBackupJson(
@@ -220,9 +228,17 @@ enum BackupManager {
                     amountCents: $0.amountCents,
                     categoryId: $0.categoryId,
                     paymentMethod: $0.paymentMethod,
+                    fundingSource: $0.fundingSource.isEmpty ? nil : $0.fundingSource,
+                    note: $0.note.isEmpty ? nil : $0.note,
+                    cycle: $0.cycle.rawValue,
                     dayOfMonth: $0.dayOfMonth,
+                    anchorMonth: $0.anchorMonth,
+                    anchorWeekday: $0.anchorWeekday,
+                    autoPostMode: $0.autoPostMode.rawValue,
+                    reminderDaysBefore: $0.reminderDaysBefore,
                     isActive: $0.isActive,
-                    lastPostedMonth: $0.lastPostedMonth
+                    lastPostedMonth: $0.lastPostedMonth,
+                    lastHandledPeriodKey: $0.lastHandledPeriodKey
                 )
             }
         )
@@ -404,9 +420,17 @@ enum BackupManager {
                 amountCents: dto.amountCents ?? 0,
                 categoryId: cat.mappedValue,
                 paymentMethod: pay.mappedValue,
+                fundingSource: dto.fundingSource,
+                note: dto.note ?? "",
+                cycle: RecurringCycle(rawValue: dto.cycle ?? "") ?? .monthly,
                 dayOfMonth: dto.dayOfMonth ?? 1,
+                anchorMonth: dto.anchorMonth ?? 1,
+                anchorWeekday: dto.anchorWeekday ?? 2,
+                autoPostMode: RecurringAutoPostMode(rawValue: dto.autoPostMode ?? "") ?? .confirm,
+                reminderDaysBefore: dto.reminderDaysBefore ?? 1,
                 isActive: dto.isActive ?? true,
-                lastPostedMonth: dto.lastPostedMonth
+                lastPostedMonth: dto.lastPostedMonth,
+                lastHandledPeriodKey: dto.lastHandledPeriodKey ?? dto.lastPostedMonth
             )
             if inserted {
                 addedRecurring += 1

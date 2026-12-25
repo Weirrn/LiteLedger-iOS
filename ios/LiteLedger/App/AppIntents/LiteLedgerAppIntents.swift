@@ -15,6 +15,7 @@ final class AppNavigationRouter {
         case budget
         case loans
         case templates
+        case recurring
     }
 
     var pendingRoute: PendingRoute?

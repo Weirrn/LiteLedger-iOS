@@ -76,14 +76,21 @@ enum SeedData {
             )
         }
 
-        // 周期规则
+        // 周期规则（展示多周期与提醒配置）
         try? store.upsertRecurringRule(
             title: "月租房租", amountCents: 2400_00, categoryId: "housing",
-            paymentMethod: "储蓄卡", dayOfMonth: 5, isActive: true
+            paymentMethod: "银行卡", fundingSource: "储蓄卡",
+            cycle: .monthly, dayOfMonth: 5, autoPostMode: .confirm, reminderDaysBefore: 3, isActive: true
         )
         try? store.upsertRecurringRule(
-            title: "宽带与云存储会员", amountCents: 68_00, categoryId: "entertainment",
-            paymentMethod: "余额宝", dayOfMonth: 15, isActive: true
+            title: "iCloud+ 与云存储", amountCents: 21_00, categoryId: "entertainment",
+            paymentMethod: "Apple Pay", fundingSource: "信用卡",
+            cycle: .monthly, dayOfMonth: 15, autoPostMode: .autoPost, reminderDaysBefore: 1, isActive: true
+        )
+        try? store.upsertRecurringRule(
+            title: "88VIP 年度会员", amountCents: 88_00, categoryId: "shopping",
+            paymentMethod: "支付宝", fundingSource: "余额宝",
+            cycle: .yearly, dayOfMonth: 10, anchorMonth: 10, autoPostMode: .confirm, reminderDaysBefore: 7, isActive: true
         )
     }
 }

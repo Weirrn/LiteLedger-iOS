@@ -330,6 +330,9 @@ final class SyncRepository {
             try ledgerStore.modelContext.delete(model: BudgetRecord.self)
             try ledgerStore.modelContext.delete(model: LoanRecord.self)
             try ledgerStore.modelContext.delete(model: RecurringRuleRecord.self)
+            if ledgerStore.supportsPendingRecurringTable {
+                try ledgerStore.modelContext.delete(model: PendingRecurringRecord.self)
+            }
             try clearRemoteCursorsAndOutbox()
             try ledgerStore.modelContext.delete(model: SyncConflictRecord.self)
             if let state = ledgerStore.ensureSyncState() {
@@ -1408,6 +1411,9 @@ final class SyncRepository {
             target.syncUpdatedByDeviceId = rec.updatedByDeviceId
             target.isSoftDeleted = rec.isDeleted
             target.deletedAtMs = rec.isDeleted ? (rec.deletedAtMs ?? rec.updatedAtMs) : nil
+            if !rec.isDeleted {
+                target.isPurgedFromTrash = false
+            }
         } else if rec.isDeleted, let existing {
             existing.syncUpdatedAtMs = rec.updatedAtMs
             existing.syncHlc = rec.hlc
@@ -1475,6 +1481,9 @@ final class SyncRepository {
             target.syncUpdatedByDeviceId = rec.updatedByDeviceId
             target.isSoftDeleted = rec.isDeleted
             target.deletedAtMs = rec.isDeleted ? (rec.deletedAtMs ?? rec.updatedAtMs) : nil
+            if !rec.isDeleted {
+                target.isPurgedFromTrash = false
+            }
         } else if rec.isDeleted, let existing {
             existing.syncUpdatedAtMs = rec.updatedAtMs
             existing.syncHlc = rec.hlc
@@ -1499,9 +1508,17 @@ final class SyncRepository {
             target.amountCents = p.amountCents
             target.categoryId = p.categoryId
             target.paymentMethod = p.paymentMethod
-            target.dayOfMonth = min(max(p.dayOfMonth, 1), 28)
+            target.fundingSource = p.fundingSource
+            target.note = p.note ?? ""
+            target.cycleRaw = p.cycle ?? RecurringCycle.monthly.rawValue
+            target.dayOfMonth = min(max(p.dayOfMonth, 1), 31)
+            target.anchorMonth = min(max(p.anchorMonth ?? 1, 1), 12)
+            target.anchorWeekday = min(max(p.anchorWeekday ?? 2, 1), 7)
+            target.autoPostModeRaw = p.autoPostMode ?? RecurringAutoPostMode.confirm.rawValue
+            target.reminderDaysBefore = p.reminderDaysBefore ?? 1
             target.isActive = p.isActive
             target.lastPostedMonth = p.lastPostedMonth
+            target.lastHandledPeriodKey = p.lastHandledPeriodKey ?? p.lastPostedMonth
             target.syncCreatedAtMs = rec.createdAtMs
             target.syncUpdatedAtMs = rec.updatedAtMs
             target.syncHlc = rec.hlc
@@ -1509,6 +1526,9 @@ final class SyncRepository {
             target.syncUpdatedByDeviceId = rec.updatedByDeviceId
             target.isSoftDeleted = rec.isDeleted
             target.deletedAtMs = rec.isDeleted ? (rec.deletedAtMs ?? rec.updatedAtMs) : nil
+            if !rec.isDeleted {
+                target.isPurgedFromTrash = false
+            }
         } else if rec.isDeleted, let existing {
             existing.syncUpdatedAtMs = rec.updatedAtMs
             existing.syncHlc = rec.hlc
@@ -1781,7 +1801,15 @@ final class SyncRepository {
                     paymentMethod: rule.paymentMethod,
                     dayOfMonth: rule.dayOfMonth,
                     isActive: rule.isActive,
-                    lastPostedMonth: rule.lastPostedMonth
+                    lastPostedMonth: rule.lastPostedMonth,
+                    cycle: rule.cycleRaw,
+                    anchorMonth: rule.anchorMonth,
+                    anchorWeekday: rule.anchorWeekday,
+                    fundingSource: rule.fundingSource,
+                    note: rule.note,
+                    autoPostMode: rule.autoPostModeRaw,
+                    reminderDaysBefore: rule.reminderDaysBefore,
+                    lastHandledPeriodKey: rule.lastHandledPeriodKey
                 )
             )
         )

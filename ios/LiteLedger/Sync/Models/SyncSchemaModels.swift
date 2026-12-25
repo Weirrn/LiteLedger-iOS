@@ -1,13 +1,14 @@
 import Foundation
 import SwiftData
 
-/// 应用完整 SwiftData 模型集合（4 张业务表 + 4 张云同步元数据表）
+/// 应用完整 SwiftData 模型集合（5 张业务表 + 4 张云同步元数据表）
 enum LedgerSchema {
     static let businessModels: [any PersistentModel.Type] = [
         TransactionRecord.self,
         BudgetRecord.self,
         LoanRecord.self,
-        RecurringRuleRecord.self
+        RecurringRuleRecord.self,
+        PendingRecurringRecord.self
     ]
 
     static let syncModels: [any PersistentModel.Type] = [

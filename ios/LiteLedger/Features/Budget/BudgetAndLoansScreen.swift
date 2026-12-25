@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum BudgetSubTab {
+enum BudgetSubTab: Hashable {
     case budget, loans
 }
 
@@ -22,6 +22,13 @@ struct BudgetAndLoansScreen: View {
     @State private var showForecast = false
     @State private var editingBudgetItem: CategoryBudgetProgress?
     @State private var repayingLoan: LoanSnapshot?
+    @State private var editingLoan: LoanSnapshot?
+    @State private var quickSettlingLoan: LoanSnapshot?
+    @State private var deletingLoan: LoanSnapshot?
+    @State private var loanFilterMode: LoanFilterMode = .open
+    @State private var loanViewMode: LoanViewMode = .byRecord
+    @State private var expandedRepaymentLoanIds: Set<String> = []
+    @State private var expandedPersonKeys: Set<String> = []
     @State private var showCopyCategoryBudgetsDialog = false
 
     private var monthKey: String {
@@ -70,16 +77,41 @@ struct BudgetAndLoansScreen: View {
         )
     }
 
-    private var loanSummary: LoanSummaryMetrics {
-        LedgerCalculator.computeLoanSummary(loans: ledgerStore.loans)
+    private var loanMetrics: LoanDashboardMetrics {
+        LoanDashboardCalculator.computeDashboardMetrics(loans: ledgerStore.loans)
     }
 
     var body: some View {
         let totals = monthSummary
+        let loansSummary = loanMetrics
         List {
-            budgetSections(totals)
             Section {
-                loanEntryCardRow
+                Picker("财务规划", selection: $subTab) {
+                    Text("预算").tag(BudgetSubTab.budget)
+                    Text(loansSummary.openTotalCount > 0 ? "借还 · \(loansSummary.openTotalCount)" : "借还")
+                        .tag(BudgetSubTab.loans)
+                }
+                .pickerStyle(.segmented)
+            }
+            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+            .listRowBackground(Color.clear)
+
+            if subTab == .budget {
+                budgetSections(totals)
+            } else {
+                LoansDashboardSections(
+                    ledgerStore: ledgerStore,
+                    preferences: preferences,
+                    filterMode: $loanFilterMode,
+                    viewMode: $loanViewMode,
+                    expandedRepaymentLoanIds: $expandedRepaymentLoanIds,
+                    expandedPersonKeys: $expandedPersonKeys,
+                    onOpenNewLoan: onOpenNewLoan,
+                    onRepayLoan: { repayingLoan = $0 },
+                    onQuickSettleLoan: { quickSettlingLoan = $0 },
+                    onEditLoan: { editingLoan = $0 },
+                    onDeleteLoan: { deletingLoan = $0 }
+                )
             }
         }
         .listStyle(.insetGrouped)
@@ -87,59 +119,142 @@ struct BudgetAndLoansScreen: View {
         .observeBottomBarScroll(for: .budget)
         .observeHeaderScroll($headerScroll, enterCompact: 108, exitCompact: 66)
         .adaptiveHeader(scrolled: headerScroll.isScrolled) {
-            MonthNavigator(
-                year: $selectedYear,
-                month: $selectedMonth,
-                summary: headerScroll.isCompact ? budgetHeading(totals) : nil
-            )
-            LedgerGlassCircleButton(
-                symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye",
-                active: preferences.privacyBlurEnabled,
-                accessibilityLabel: preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额"
-            ) {
-                preferences.privacyBlurEnabled.toggle()
-                ledgerStore.syncWidgetSnapshot()
+            if subTab == .budget {
+                MonthNavigator(
+                    year: $selectedYear,
+                    month: $selectedMonth,
+                    summary: headerScroll.isCompact ? budgetHeading(totals) : nil
+                )
+                LedgerGlassCircleButton(
+                    symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye",
+                    active: preferences.privacyBlurEnabled,
+                    accessibilityLabel: preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额"
+                ) {
+                    preferences.privacyBlurEnabled.toggle()
+                    ledgerStore.syncWidgetSnapshot()
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text("借还往来")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if headerScroll.isCompact {
+                        loanCompactHeadingBadge(loansSummary)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(maxWidth: .infinity, minHeight: LedgerBarLayout.hitHeight, alignment: .leading)
+
+                LedgerGlassCapsuleGroup {
+                    Button(action: onOpenNewLoan) {
+                        LedgerGlassBarIcon(symbol: "plus", weight: .semibold)
+                    }
+                    .accessibilityLabel("记借还")
+                    Button {
+                        preferences.privacyBlurEnabled.toggle()
+                        ledgerStore.syncWidgetSnapshot()
+                    } label: {
+                        LedgerGlassBarIcon(
+                            symbol: preferences.privacyBlurEnabled ? "eye.slash" : "eye",
+                            tint: preferences.privacyBlurEnabled ? accent : nil
+                        )
+                    }
+                    .accessibilityLabel(preferences.privacyBlurEnabled ? "显示金额" : "隐藏金额")
+                }
             }
         }
         .onChange(of: monthKey) {
             showAllCategories = false
             showForecast = false
         }
-        .navigationDestination(isPresented: Binding(
-            get: { subTab == .loans },
-            set: { subTab = $0 ? .loans : .budget }
-        )) {
-            List { loanSections }
-                .listStyle(.insetGrouped)
-                .observeBottomBarScroll(for: .budget)
-                .toolbar(.hidden, for: .tabBar)
-                .toolbar(.visible, for: .navigationBar)
-                .navigationTitle("借还往来")
-                .sheet(item: $repayingLoan) { loan in
-                    LoanRepaymentSheet(
-                        loan: loan,
-                        paymentMethods: preferences.paymentMethods,
-                        onSubmit: { amountCents, payMethod, note, date in
-                            try ledgerStore.recordLoanRepayment(
-                                loanUid: loan.uid,
-                                repayCents: amountCents,
-                                timestamp: date,
-                                paymentMethod: payMethod,
-                                note: note
-                            )
-                            ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
-                        }
+        .onChange(of: subTab) {
+            headerScroll.reset()
+        }
+        .sheet(item: $repayingLoan) { loan in
+            LoanRepaymentSheet(
+                loan: loan,
+                paymentMethods: preferences.paymentMethods,
+                onSubmit: { amountCents, payMethod, note, date in
+                    try ledgerStore.recordLoanRepayment(
+                        loanUid: loan.uid,
+                        repayCents: amountCents,
+                        timestamp: date,
+                        paymentMethod: payMethod,
+                        note: note
                     )
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    ledgerStore.showToast(loan.direction == .lend ? "已记录收回借款" : "已记录归还借款")
                 }
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: onOpenNewLoan) {
-                            Label("记借还", systemImage: "plus")
-                        }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $editingLoan) { loan in
+            LoanEditMetadataSheet(
+                loan: loan,
+                canDelete: ledgerStore.repayments(for: loan.uid).isEmpty,
+                onSave: { newPerson, newDue, newNote in
+                    try ledgerStore.updateLoanMetadata(
+                        loanUid: loan.uid,
+                        counterparty: newPerson,
+                        dueAt: newDue,
+                        note: newNote
+                    )
+                    ledgerStore.showToast("已更新借还信息")
+                },
+                onDelete: {
+                    deletingLoan = loan
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog(
+            quickSettlingLoan.map { "一键结清「\($0.counterparty)」？" } ?? "",
+            isPresented: Binding(
+                get: { quickSettlingLoan != nil },
+                set: { if !$0 { quickSettlingLoan = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let loan = quickSettlingLoan {
+                Button(loan.direction == .lend
+                       ? "确认对方已还清 \(Formatters.formatCompactYuan(cents: loan.remainingCents))"
+                       : "确认我已还清 \(Formatters.formatCompactYuan(cents: loan.remainingCents))") {
+                    do {
+                        try ledgerStore.settleLoanFully(loanUid: loan.uid)
+                        ledgerStore.showToast("已结清与「\(loan.counterparty)」的往来")
+                    } catch {
+                        ledgerStore.showToast(error.localizedDescription)
                     }
+                    quickSettlingLoan = nil
                 }
+            }
+            Button("取消", role: .cancel) { quickSettlingLoan = nil }
+        } message: {
+            Text("将自动生成一笔剩余尾款的核销记录，并把该借还标记为已结清。")
+        }
+        .confirmationDialog(
+            deletingLoan.map { "删除「\($0.counterparty)」的借还记录？" } ?? "",
+            isPresented: Binding(
+                get: { deletingLoan != nil },
+                set: { if !$0 { deletingLoan = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let loan = deletingLoan {
+                Button("删除并移入回收站", role: .destructive) {
+                    do {
+                        try ledgerStore.deleteLoanSafely(loanUid: loan.uid)
+                    } catch {
+                        ledgerStore.showToast(error.localizedDescription)
+                    }
+                    deletingLoan = nil
+                }
+            }
+            Button("取消", role: .cancel) { deletingLoan = nil }
+        } message: {
+            Text("原借还流水将移入「最近删除」回收站，30 天内随时可恢复。")
         }
         .sheet(item: $editingBudgetItem) { item in
             let isTotal = item.categoryId == nil
@@ -808,208 +923,29 @@ struct BudgetAndLoansScreen: View {
         .buttonStyle(.plain)
     }
 
-    private var loanEntryCardRow: some View {
-        let summary = loanSummary
+    private func loanCompactHeadingBadge(_ summary: LoanDashboardMetrics) -> some View {
         let hidden = preferences.privacyBlurEnabled
-        let openTotalCount = summary.openReceivableCount + summary.openPayableCount
-        let subtitle: String = {
-            if openTotalCount == 0 {
-                return "暂无待结清往来"
-            }
-            var parts: [String] = []
-            if summary.openReceivableCount > 0 {
-                parts.append("待收 \(Formatters.formatCompactYuan(cents: summary.totalReceivableCents, privacyBlur: hidden))")
-            }
-            if summary.openPayableCount > 0 {
-                parts.append("待还 \(Formatters.formatCompactYuan(cents: summary.totalPayableCents, privacyBlur: hidden))")
-            }
-            return parts.joined(separator: " · ")
+        let label: String = {
+            if hidden { return "净往来" }
+            if summary.netBalanceCents > 0 { return "净待收" }
+            if summary.netBalanceCents < 0 { return "净待还" }
+            return "已结清"
         }()
-
-        return Button {
-            subTab = .loans
-        } label: {
-            HStack(spacing: 11) {
-                ZStack {
-                    Circle()
-                        .fill(financeColors.loan.opacity(0.14))
-                        .frame(width: 36, height: 36)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(financeColors.loan.opacity(0.22), lineWidth: 0.5)
-                        }
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(financeColors.loan)
-                }
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text("借还往来")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                if openTotalCount > 0 {
-                    Text("\(openTotalCount) 笔")
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(financeColors.loan)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(financeColors.loan.opacity(0.12), in: Capsule())
-                }
-
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        let tint: Color = {
+            if hidden { return .secondary }
+            if summary.netBalanceCents > 0 { return financeColors.income }
+            if summary.netBalanceCents < 0 { return financeColors.expense }
+            return .secondary
+        }()
+        return Text("\(label) \(Formatters.formatCompactYuan(cents: abs(summary.netBalanceCents), privacyBlur: hidden))")
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(tint)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.11), in: Capsule())
     }
-
-    // MARK: - 借还区域
-
-    @ViewBuilder
-    private var loanSections: some View {
-        Section {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("待收总额（\(loanSummary.openReceivableCount) 笔）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(Formatters.formatYuan(cents: loanSummary.totalReceivableCents, privacyBlur: preferences.privacyBlurEnabled))
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(financeColors.income)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Divider()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("待还总额（\(loanSummary.openPayableCount) 笔）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(Formatters.formatYuan(cents: loanSummary.totalPayableCents, privacyBlur: preferences.privacyBlurEnabled))
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(financeColors.expense)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 10)
-            .listRowBackground(SummaryBackground())
-        } footer: {
-            Text("借出/垫付、收回与借入/归还均独立记账，不计入日常消费统计，也不占用月度预算。")
-        }
-
-        if ledgerStore.loans.isEmpty {
-            Section {
-                ContentUnavailableView {
-                    Label("暂无借还记录", systemImage: "arrow.left.arrow.right.circle")
-                } description: {
-                    Text("记录借给朋友、垫付聚餐或向他人借款，支持分笔核销追踪")
-                } actions: {
-                    Button("新增借还记录", action: onOpenNewLoan)
-                        .ledgerAction()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-            }
-        } else {
-            ForEach(ledgerStore.loans) { loan in
-                let reps = ledgerStore.repayments(for: loan.uid)
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(loan.counterparty)
-                                .font(.headline)
-                            Text(loan.direction == .lend ? "待收回" : "待归还")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(financeColors.loanContainer, in: Capsule())
-                                .foregroundStyle(financeColors.loan)
-                            if loan.status == .settled {
-                                Text("已结清")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(financeColors.incomeContainer, in: Capsule())
-                                    .foregroundStyle(financeColors.income)
-                            }
-                            Spacer()
-                            Text(Formatters.formatYuan(cents: loan.remainingCents, privacyBlur: preferences.privacyBlurEnabled))
-                                .font(.system(.headline, design: .rounded).weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(loan.status == .settled ? .secondary : (loan.direction == .lend ? financeColors.income : financeColors.expense))
-                        }
-
-                        HStack {
-                            Text("原金额 \(Formatters.formatCompactYuan(cents: loan.principalCents, privacyBlur: preferences.privacyBlurEnabled))")
-                            if !loan.note.isEmpty {
-                                Text("·")
-                                Text(loan.note)
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                        if loan.status == .open {
-                            Button {
-                                repayingLoan = loan
-                            } label: {
-                                Label(loan.direction == .lend ? "记录对方还款" : "记录我归还", systemImage: "checkmark.circle")
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .padding(.top, 2)
-                        }
-                    }
-                    .padding(.vertical, 4)
-
-                    if !reps.isEmpty {
-                        ForEach(reps) { rep in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(rep.merchantNote.isEmpty ? rep.type.displayLabel : rep.merchantNote)
-                                        .font(.subheadline)
-                                    Text(Formatters.formatDateKey(date: rep.timestamp))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(Formatters.formatYuan(cents: rep.amountCents, privacyBlur: preferences.privacyBlurEnabled))
-                                    .font(.system(.subheadline, design: .rounded).weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(financeColors.loan)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    try? ledgerStore.deleteTransactionSafely(uid: rep.uid, allowUndoToast: true)
-                                } label: {
-                                    Label("撤销", systemImage: "arrow.uturn.backward")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
 }
 
 private struct BudgetEditSheet: View {
@@ -1177,91 +1113,6 @@ private struct BudgetEditSheet: View {
             }
             .onAppear {
                 amountText = Formatters.centsToInputString(currentLimitCents)
-            }
-        }
-    }
-}
-
-private struct LoanRepaymentSheet: View {
-    private enum Field: Hashable { case amount, note }
-    @FocusState private var field: Field?
-
-    @Environment(\.dismiss) private var dismiss
-    let loan: LoanSnapshot
-    let paymentMethods: [String]
-    let onSubmit: (Int64, String, String, Date) throws -> Void
-
-    @State private var submitError: String?
-
-    private var validAmount: Int64? {
-        guard let cents = LedgerAmountInput.cents(amountText), cents <= loan.remainingCents else { return nil }
-        return cents
-    }
-
-    @State private var amountText: String = ""
-    @State private var paymentMethod: String = ""
-    @State private var note: String = ""
-    @State private var date: Date = Date()
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("剩余未结：\(Formatters.formatYuan(cents: loan.remainingCents))") {
-                    TextField("本次金额（元）", text: $amountText)
-                        .focused($field, equals: .amount)
-                        .keyboardType(.decimalPad)
-                        .font(.system(.title3, design: .rounded).weight(.semibold))
-                        .monospacedDigit()
-
-                    if !amountText.isEmpty && validAmount == nil {
-                        InputWarning("请输入大于零且不超过剩余未结的金额，最多两位小数")
-                    }
-                    if let submitError { InputWarning(submitError) }
-
-                    Button("填入全部剩余金额") {
-                        field = nil
-                        amountText = Formatters.centsToInputString(loan.remainingCents)
-                    }
-                    .font(.subheadline)
-                }
-
-                Section("详情") {
-                    Picker("支付方式", selection: $paymentMethod) {
-                        Text("未选择").tag("")
-                        ForEach((paymentMethods + [paymentMethod]).filter { !$0.isEmpty }.uniquedNames, id: \.self) { m in
-                            Text(m).tag(m)
-                        }
-                    }
-                    DatePicker("日期", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                    TextField("备注（可选）", text: $note)
-                        .focused($field, equals: .note)
-                }
-            }
-            .ledgerKeyboard($field, order: [.amount, .note])
-            .navigationTitle(loan.direction == .lend ? "记录收回 · \(loan.counterparty)" : "记录归还 · \(loan.counterparty)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("确认") {
-                        guard let cents = validAmount else { return }
-                        field = nil
-                        do {
-                            try onSubmit(cents, paymentMethod, note, date)
-                            dismiss()
-                        } catch {
-                            submitError = error.localizedDescription
-                        }
-                    }
-                    .disabled(validAmount == nil)
-                }
-            }
-            .onChange(of: amountText) { _, _ in submitError = nil }
-            .onAppear {
-                amountText = Formatters.centsToInputString(loan.remainingCents)
-                paymentMethod = loan.paymentMethod.isEmpty ? (paymentMethods.first ?? "") : loan.paymentMethod
             }
         }
     }

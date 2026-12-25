@@ -292,6 +292,9 @@ struct QuickRecordToolbarMenu: View {
     let onOpenRecurring: () -> Void
     let hidden: Bool
     let togglePrivacy: () -> Void
+    var pendingRecurringCount: Int = 0
+    var trashCount: Int = 0
+    var onOpenTrash: (() -> Void)? = nil
 
     var body: some View {
         Menu {
@@ -300,7 +303,15 @@ struct QuickRecordToolbarMenu: View {
             Button("导入微信 / 支付宝账单", systemImage: "tray.and.arrow.down", action: onImportBills)
             Button("高频模板快记", systemImage: "bolt.fill", action: onOpenTemplates)
             Button("记借还往来", systemImage: "arrow.left.arrow.right", action: onRecordLoan)
-            Button("周期账单管理", systemImage: "calendar.badge.clock", action: onOpenRecurring)
+            Button(
+                pendingRecurringCount > 0 ? "周期与订阅（\(pendingRecurringCount) 待确认）" : "周期与订阅",
+                systemImage: "calendar.badge.clock",
+                action: onOpenRecurring
+            )
+            if trashCount > 0, let onOpenTrash {
+                Divider()
+                Button("最近删除（\(trashCount)）", systemImage: "trash", action: onOpenTrash)
+            }
         } label: {
             LedgerGlassBarIcon(symbol: "ellipsis", weight: .semibold)
         }

@@ -13,10 +13,10 @@ struct LiteLedgerApp: App {
     init() {
         let schema = LedgerSchema.makeSchema(includeSync: true)
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
-        SwiftDataMigrationGuard.backupStoreBeforeSchemaUpgradeIfNeeded(storeURL: config.url, targetSchemaVersion: 2)
+        SwiftDataMigrationGuard.backupStoreBeforeSchemaUpgradeIfNeeded(storeURL: config.url, targetSchemaVersion: 3)
         do {
             let modelContainer = try ModelContainer(for: schema, configurations: [config])
-            SwiftDataMigrationGuard.markSchemaUpgraded(version: 2)
+            SwiftDataMigrationGuard.markSchemaUpgraded(version: 3)
             self.container = modelContainer
             let prefs = PreferencesStore()
             let store = LedgerStore(modelContext: modelContainer.mainContext, preferences: prefs)
@@ -69,11 +69,29 @@ private struct RootThemeContainer: View {
         .preferredColorScheme(themeStore.appearanceMode.preferredColorScheme)
         .environment(\.financeColors, FinanceSemanticColors.resolve(for: effectiveScheme))
         .task {
-            ledgerStore.autoPostDueRecurringRulesIfNeeded()
+            RecurringReminderScheduler.shared.installDelegateIfNeeded()
+            _ = ledgerStore.purgeExpiredTrashIfNeeded()
+            _ = ledgerStore.processDueRecurringRulesIfNeeded()
             syncScheduler.startMonitoring()
             syncScheduler.triggerLaunchSync()
+            await RecurringReminderScheduler.shared.refreshScheduledReminders(
+                rules: ledgerStore.recurringRules,
+                reminderHour: preferencesStore.recurringReminderHour,
+                reminderMinute: preferencesStore.recurringReminderMinute
+            )
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                _ = ledgerStore.purgeExpiredTrashIfNeeded()
+                _ = ledgerStore.processDueRecurringRulesIfNeeded()
+                Task {
+                    await RecurringReminderScheduler.shared.refreshScheduledReminders(
+                        rules: ledgerStore.recurringRules,
+                        reminderHour: preferencesStore.recurringReminderHour,
+                        reminderMinute: preferencesStore.recurringReminderMinute
+                    )
+                }
+            }
             syncScheduler.handleScenePhaseChange(newPhase)
         }
     }

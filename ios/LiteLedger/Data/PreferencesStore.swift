@@ -13,6 +13,8 @@ final class PreferencesStore {
         static let quickEntryPosition = "pref_quick_entry_position"
         static let collapseNavigationOnScroll = "pref_collapse_navigation_on_scroll"
         static let recurringAutoPost = "pref_recurring_auto_post"
+        static let recurringReminderHour = "pref_recurring_reminder_hour"
+        static let recurringReminderMinute = "pref_recurring_reminder_minute"
         static let privacyBlur = "pref_privacy_blur"
         static let lastExpenseCategory = "pref_last_expense_category"
         static let lastIncomeCategory = "pref_last_income_category"
@@ -58,6 +60,14 @@ final class PreferencesStore {
 
     var recurringAutoPost: Bool {
         didSet { defaults.set(recurringAutoPost, forKey: Keys.recurringAutoPost) }
+    }
+
+    var recurringReminderHour: Int {
+        didSet { defaults.set(min(max(recurringReminderHour, 0), 23), forKey: Keys.recurringReminderHour) }
+    }
+
+    var recurringReminderMinute: Int {
+        didSet { defaults.set(min(max(recurringReminderMinute, 0), 59), forKey: Keys.recurringReminderMinute) }
     }
 
     var privacyBlurEnabled: Bool {
@@ -159,6 +169,10 @@ final class PreferencesStore {
         quickEntryPosition = QuickEntryPosition(rawValue: defaults.string(forKey: Keys.quickEntryPosition) ?? "") ?? .bottom
         collapseNavigationOnScroll = defaults.object(forKey: Keys.collapseNavigationOnScroll) as? Bool ?? true
         self.recurringAutoPost = defaults.object(forKey: Keys.recurringAutoPost) as? Bool ?? true
+        let savedHour = defaults.object(forKey: Keys.recurringReminderHour) as? Int ?? 9
+        let savedMin = defaults.object(forKey: Keys.recurringReminderMinute) as? Int ?? 0
+        self.recurringReminderHour = min(max(savedHour, 0), 23)
+        self.recurringReminderMinute = min(max(savedMin, 0), 59)
         self.privacyBlurEnabled = defaults.bool(forKey: Keys.privacyBlur)
 
         let rawExpense = defaults.string(forKey: Keys.lastExpenseCategory) ?? "food_takeout"
